@@ -84,6 +84,7 @@ CI (`.github/workflows/ci.yml`) runs two jobs on Node 22 for pull requests and p
 - Keep CSS in the correct `@layer reset, base, theme, components, utilities`. Reduced-motion overrides go in `utilities`, under `@media (prefers-reduced-motion: reduce)`.
 - **Accessibility is required.** Zero axe violations. Every interactive element (map state paths, chip buttons, controls) has accessible labels and visible `:focus-visible` outlines. Live announcements are dispatched to an `aria-live="polite"` region (`#status-live`) on state guesses, skips, and restarts.
 - Mobile: account for safe-area insets (`env(safe-area-inset-*)`), `dvh` units, and responsive layouts for phones in `style.css`.
+- **Touch screens held sideways** (`@media (orientation: landscape) and (pointer: coarse)` in `style.css`): the page is fitted to the screen (`height: 100dvh`, no scrolling) with `.game-main { display: contents }` so its sections become grid items. Near-square screens such as an opened folding phone get a compact stack with the map taking the spare height; long, short screens (`min-aspect-ratio: 3/2`, a phone sideways) get the title, prompt and stats in a left column and the map at full height. E2E `layout:` tests check both fit without scrolling. Desktop and portrait keep the stacked layout.
 
 ## Testing
 
