@@ -440,4 +440,49 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     // Browser logs "Failed to load resource: the server responded with a status of 502" to console on 502
     consoleErrors = consoleErrors.filter((msg) => !msg.includes("502"));
   });
+  // Touch screens held sideways: an opened folding phone (near-square) gets a
+  // compact stack, a phone (long and short) gets a side column. Either way the
+  // page fits the screen with no scrolling and the map gets the spare height.
+  for (const [label, width, height, minMapShare] of [
+    ["folding phone opened, landscape", 1000, 760, 0.6],
+    ["phone, landscape", 844, 390, 0.85],
+  ]) {
+    test.describe(`layout: ${label}`, () => {
+      test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+
+      test("fits the screen and the map fills the spare height", async ({
+        page,
+      }) => {
+        await page.goto("./");
+        await expect(page.locator(".state").first()).toBeVisible();
+
+        const fit = await page.evaluate(() => ({
+          scrollHeight: document.documentElement.scrollHeight,
+          scrollWidth: document.documentElement.scrollWidth,
+          innerHeight: window.innerHeight,
+          innerWidth: window.innerWidth,
+        }));
+        expect(fit.scrollHeight).toBeLessThanOrEqual(fit.innerHeight + 1);
+        expect(fit.scrollWidth).toBeLessThanOrEqual(fit.innerWidth + 1);
+
+        const map = await page.locator(".map-container").boundingBox();
+        expect(map.y + map.height).toBeLessThanOrEqual(height + 1);
+        expect(map.height).toBeGreaterThanOrEqual(height * minMapShare);
+        await expect(page.locator("#target-state-name")).toBeInViewport();
+
+        const target = (
+          await page.locator("#target-state-name").textContent()
+        ).trim();
+        // Tiny states (Rhode Island, Delaware) overlap their neighbours, so
+        // click the target directly, as the other gameplay tests do.
+        await page
+          .locator(`.state[data-name="${target}"]`)
+          .dispatchEvent("click");
+        await expect(page.locator(".map-container svg")).toBeInViewport({
+          ratio: 1,
+        });
+        await expect(page.locator("#score-count")).toHaveText("1");
+      });
+    });
+  }
 });
