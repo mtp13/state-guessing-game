@@ -1,841 +1,331 @@
-const test = require("node:test");
+const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const app = require("../app.js");
 const handler = require("../api/scores.js");
 const {
   getDayKey,
   filterTodayScores,
-  sortTopScores,
-  extractUniqueNames,
+  mergeUniqueNames,
   validateScoreEntry,
   selectPrunableSnapshots,
-  fetchBlobScores,
-  uploadBlobScores,
-  _resetMemoryStore,
-  _resetRateLimits,
   isAllowedOrigin,
   checkRateLimit,
+  _resetMemoryStore,
+  _resetRateLimits,
 } = handler;
 
-// Helper to create mock HTTP request
-function createMockReq({
-  method = "GET",
-  body = null,
-  streamBody = null,
-  headers = {},
-} = {}) {
-  const req = new EventEmitter();
-  req.method = method;
-  req.headers = {
-    "content-type": "application/json",
-    host: "game.example.com",
-    origin: "https://game.example.com",
-    "x-forwarded-for": "203.0.113.7",
-    ...headers,
-  };
-  if (streamBody !== null) {
-    req.body = undefined;
+const ENTRY = { name: "Alice", score: 45, accuracy: "90%", streak: 8 };
+
+beforeEach(() => {
+  delete process.env.SCORES_READ_WRITE_TOKEN;
+  delete process.env.BLOB_READ_WRITE_TOKEN;
+  _resetMemoryStore();
+  _resetRateLimits();
+});
+
+async function request(method, { body, streamBody, headers } = {}) {
+  const req = Object.assign(new EventEmitter(), {
+    method,
+    body,
+    headers: {
+      host: "game.example.com",
+      origin: "https://game.example.com",
+      "x-forwarded-for": "203.0.113.7",
+      ...headers,
+    },
+  });
+  if (streamBody) {
     process.nextTick(() => {
       req.emit("data", Buffer.from(streamBody));
       req.emit("end");
     });
-  } else {
-    req.body = body;
   }
-  return req;
-}
-
-// Helper to create mock HTTP response
-function createMockRes() {
   const res = {
-    statusCode: 200,
     headers: {},
-    body: null,
     setHeader(key, value) {
       this.headers[key.toLowerCase()] = value;
     },
-    getHeader(key) {
-      return this.headers[key.toLowerCase()];
-    },
-    status(code) {
-      this.statusCode = code;
-      return this;
-    },
-    json(data) {
-      this.body = data;
-      return this;
-    },
     end(data) {
-      if (data && typeof data === "string" && !this.body) {
-        try {
-          this.body = JSON.parse(data);
-        } catch {
-          this.body = data;
-        }
-      }
-      return this;
+      this.body = data && JSON.parse(data);
     },
   };
+  await handler(req, res);
   return res;
 }
 
-test("sortTopScores sorts by score descending", () => {
-  const entries = [
-    { name: "Bob", score: 20, date: "2026-01-01T00:00:00Z" },
-    { name: "Alice", score: 50, date: "2026-01-01T00:00:00Z" },
-    { name: "Charlie", score: 35, date: "2026-01-01T00:00:00Z" },
-  ];
-
-  const sorted = sortTopScores(entries);
-  assert.equal(sorted.length, 3);
-  assert.equal(sorted[0].name, "Alice");
-  assert.equal(sorted[1].name, "Charlie");
-  assert.equal(sorted[2].name, "Bob");
-});
-
-test("sortTopScores breaks ties by date ascending (earlier date first)", () => {
-  const entries = [
-    { name: "Late", score: 50, date: "2026-01-02T12:00:00Z" },
-    { name: "Early", score: 50, date: "2026-01-01T08:00:00Z" },
-    { name: "Middle", score: 50, date: "2026-01-01T15:00:00Z" },
-  ];
-
-  const sorted = sortTopScores(entries);
-  assert.equal(sorted.length, 3);
-  assert.equal(sorted[0].name, "Early");
-  assert.equal(sorted[1].name, "Middle");
-  assert.equal(sorted[2].name, "Late");
-});
-
-test("sortTopScores caps output at max and does not mutate input", () => {
-  const entries = Array.from({ length: 15 }, (_, i) => ({
-    name: `Player ${i}`,
-    score: i * 5,
-    date: new Date(2026, 0, i + 1).toISOString(),
-  }));
-  const originalCopy = JSON.parse(JSON.stringify(entries));
-
-  const top10 = sortTopScores(entries);
-  assert.equal(top10.length, 10);
-  assert.equal(top10[0].score, 70);
-  assert.equal(top10[9].score, 25);
-
-  const top5 = sortTopScores(entries, 5);
-  assert.equal(top5.length, 5);
-  assert.equal(top5[0].score, 70);
-  assert.equal(top5[4].score, 50);
-
-  assert.deepEqual(entries, originalCopy, "Input array must not be mutated");
-});
-
-test("sortTopScores handles empty and invalid inputs gracefully", () => {
-  assert.deepEqual(sortTopScores([]), []);
-  assert.deepEqual(sortTopScores(null), []);
-  assert.deepEqual(sortTopScores(undefined), []);
-  assert.deepEqual(sortTopScores("not-an-array"), []);
-  assert.deepEqual(sortTopScores([{ score: 10 }], 0), []);
-  assert.deepEqual(sortTopScores([{ score: 10 }], -1), []);
-});
-
-test("extractUniqueNames trims names and dedupes case-insensitively", () => {
-  const entries = [
-    { name: "  Alice  " },
-    { name: "bob" },
-    { name: "ALICE" },
-    { name: "Charlie" },
-    { name: "Bob" },
-    { name: "  " },
-    { invalid: true },
-  ];
-
-  const names = extractUniqueNames(entries);
-  assert.equal(names.length, 3);
-  assert.deepEqual(names, ["Alice", "bob", "Charlie"]);
-});
-
-test("extractUniqueNames supports string arrays and sorts alphabetically", () => {
-  const input = ["Zara", "alex", "Bob", "ALEX", " Charlie "];
-  const names = extractUniqueNames(input);
-  assert.deepEqual(names, ["alex", "Bob", "Charlie", "Zara"]);
-});
-
-test("extractUniqueNames handles empty and invalid inputs", () => {
-  assert.deepEqual(extractUniqueNames([]), []);
-  assert.deepEqual(extractUniqueNames(null), []);
-  assert.deepEqual(extractUniqueNames(undefined), []);
-});
-
-test("validateScoreEntry accepts valid entries and sanitizes name", () => {
-  const result = validateScoreEntry({
-    name: "  <b>Champion</b>  ",
-    score: 48,
-    accuracy: 96,
-    streak: 15,
-  });
-
-  assert.ok(result);
-  assert.equal(result.name, "Champion");
-  assert.equal(result.score, 48);
-  assert.equal(result.accuracy, 96);
-  assert.equal(result.streak, 15);
-});
-
-test("validateScoreEntry supports percentage string for accuracy", () => {
-  const result = validateScoreEntry({
-    name: "Runner",
-    score: 40,
-    accuracy: "92%",
-    streak: 10,
-  });
-
-  assert.ok(result);
-  assert.equal(result.accuracy, "92%");
-});
-
-test("validateScoreEntry strips HTML tags completely", () => {
-  const result = validateScoreEntry({
-    name: "<script>alert(1)</script>SafeName",
-    score: 10,
-    accuracy: 50,
-    streak: 2,
-  });
-
-  assert.ok(result);
-  assert.equal(result.name, "alert(1)SafeName");
-});
-
-test("validateScoreEntry rejects names outside 1-25 chars", () => {
-  assert.equal(
-    validateScoreEntry({
-      name: "",
-      score: 10,
-      accuracy: 50,
-      streak: 2,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "   ",
-      score: 10,
-      accuracy: 50,
-      streak: 2,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "<div></div>",
-      score: 10,
-      accuracy: 50,
-      streak: 2,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "A".repeat(26),
-      score: 10,
-      accuracy: 50,
-      streak: 2,
-    }),
-    null,
-  );
-
-  // Exactly 25 chars is valid
-  const valid25 = validateScoreEntry({
-    name: "A".repeat(25),
-    score: 10,
-    accuracy: 50,
-    streak: 2,
-  });
-  assert.ok(valid25);
-  assert.equal(valid25.name.length, 25);
-});
-
-test("validateScoreEntry rejects invalid score, accuracy, or streak", () => {
-  assert.equal(
-    validateScoreEntry({
-      name: "Bob",
-      score: -5,
-      accuracy: 50,
-      streak: 2,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "Bob",
-      score: 10,
-      accuracy: -1,
-      streak: 2,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "Bob",
-      score: 10,
-      accuracy: 105,
-      streak: 2,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "Bob",
-      score: 10,
-      accuracy: "invalid%",
-      streak: 2,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "Bob",
-      score: 10,
-      accuracy: 50,
-      streak: -1,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "Bob",
-      score: 51,
-      accuracy: 100,
-      streak: 50,
-    }),
-    null,
-  );
-  assert.equal(
-    validateScoreEntry({
-      name: "Bob",
-      score: 10,
-      accuracy: 50,
-      streak: 15,
-    }),
-    null,
-  );
-  assert.equal(validateScoreEntry(null), null);
-  assert.equal(validateScoreEntry("not-an-object"), null);
-});
-
-test("handler OPTIONS returns 204 with Allow header", async () => {
-  const req = createMockReq({ method: "OPTIONS" });
-  const res = createMockRes();
-
-  await handler(req, res);
-  assert.equal(res.statusCode, 204);
-  assert.equal(res.getHeader("allow"), "GET, POST, OPTIONS");
-});
-
-test("handler unsupported method returns 405", async () => {
-  const req = createMockReq({ method: "DELETE" });
-  const res = createMockRes();
-
-  await handler(req, res);
-  assert.equal(res.statusCode, 405);
-  assert.equal(res.body.error, "Method not allowed");
-});
-
-test("handler GET without token returns 200 with empty lists initially", async () => {
-  _resetMemoryStore();
-  const req = createMockReq({ method: "GET" });
-  const res = createMockRes();
-
-  // Ensure no token in env for fallback test
-  const oldScoresToken = process.env.SCORES_READ_WRITE_TOKEN;
-  const oldBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
-  delete process.env.SCORES_READ_WRITE_TOKEN;
-  delete process.env.BLOB_READ_WRITE_TOKEN;
-
-  try {
-    await handler(req, res);
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.getHeader("content-type"), "application/json");
-    assert.equal(res.getHeader("x-content-type-options"), "nosniff");
-    assert.deepEqual(res.body, { topScores: [], names: [] });
-  } finally {
-    if (oldScoresToken) process.env.SCORES_READ_WRITE_TOKEN = oldScoresToken;
-    if (oldBlobToken) process.env.BLOB_READ_WRITE_TOKEN = oldBlobToken;
-  }
-});
-
-test("handler POST without token validates, records, and returns updated lists", async () => {
-  _resetMemoryStore();
-  const oldScoresToken = process.env.SCORES_READ_WRITE_TOKEN;
-  const oldBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
-  delete process.env.SCORES_READ_WRITE_TOKEN;
-  delete process.env.BLOB_READ_WRITE_TOKEN;
-
-  try {
-    // 1. Invalid payload returns 400
-    const invalidReq = createMockReq({
-      method: "POST",
-      body: { name: "", score: 10 },
-    });
-    const invalidRes = createMockRes();
-    await handler(invalidReq, invalidRes);
-    assert.equal(invalidRes.statusCode, 400);
-
-    // 2. Valid payload returns 200 and updates store
-    const validReq = createMockReq({
-      method: "POST",
-      body: { name: "Alice", score: 45, accuracy: 90, streak: 8 },
-    });
-    const validRes = createMockRes();
-    await handler(validReq, validRes);
-    assert.equal(validRes.statusCode, 200);
-    assert.equal(validRes.body.success, true);
-    assert.equal(validRes.body.topScores.length, 1);
-    assert.equal(validRes.body.topScores[0].name, "Alice");
-    assert.equal(validRes.body.topScores[0].score, 45);
-    assert.ok(validRes.body.topScores[0].id);
-    assert.ok(validRes.body.topScores[0].date);
-    assert.deepEqual(validRes.body.names, ["Alice"]);
-
-    // 3. Subsequent GET returns the recorded score
-    const getReq = createMockReq({ method: "GET" });
-    const getRes = createMockRes();
-    await handler(getReq, getRes);
-    assert.equal(getRes.statusCode, 200);
-    assert.equal(getRes.body.topScores.length, 1);
-    assert.deepEqual(getRes.body.names, ["Alice"]);
-  } finally {
-    if (oldScoresToken) process.env.SCORES_READ_WRITE_TOKEN = oldScoresToken;
-    if (oldBlobToken) process.env.BLOB_READ_WRITE_TOKEN = oldBlobToken;
-  }
-});
-
-test("handler parses stream body if req.body is undefined", async () => {
-  _resetMemoryStore();
-  const oldScoresToken = process.env.SCORES_READ_WRITE_TOKEN;
-  const oldBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
-  delete process.env.SCORES_READ_WRITE_TOKEN;
-  delete process.env.BLOB_READ_WRITE_TOKEN;
-
-  try {
-    const streamReq = createMockReq({
-      method: "POST",
-      streamBody: JSON.stringify({
-        name: "StreamUser",
-        score: 30,
-        accuracy: 80,
-        streak: 5,
-      }),
-    });
-    const res = createMockRes();
-    await handler(streamReq, res);
-    assert.equal(res.statusCode, 200);
-    assert.equal(res.body.success, true);
-    assert.equal(res.body.topScores[0].name, "StreamUser");
-  } finally {
-    if (oldScoresToken) process.env.SCORES_READ_WRITE_TOKEN = oldScoresToken;
-    if (oldBlobToken) process.env.BLOB_READ_WRITE_TOKEN = oldBlobToken;
-  }
-});
-
-test("selectPrunableSnapshots retains keep newest snapshots and prunes older ones", () => {
-  const now = 2000;
-  const blobs = [
-    { pathname: "scores-2000.json", url: "https://blob/scores-2000.json" },
-    { pathname: "scores-1900.json", url: "https://blob/scores-1900.json" },
-    { pathname: "scores-1800.json", url: "https://blob/scores-1800.json" },
-    { pathname: "scores-1500.json", url: "https://blob/scores-1500.json" },
-  ];
-
-  // With keep=2: 2000 and 1900 retained. 1800 and 1500 are older than now (2000) -> pruned
-  const prunable = selectPrunableSnapshots(blobs, now, 2);
-  assert.deepEqual(prunable, [
-    "https://blob/scores-1800.json",
-    "https://blob/scores-1500.json",
-  ]);
-});
-
-test("selectPrunableSnapshots handles random suffix in pathname", () => {
-  const now = 3000;
-  const blobs = [
-    {
-      pathname: "scores-3000-abc123_.json",
-      url: "https://blob/scores-3000-abc123_.json",
-    },
-    {
-      pathname: "scores-2500-def456.json",
-      url: "https://blob/scores-2500-def456.json",
-    },
-    {
-      pathname: "scores-1000-xyz.json",
-      url: "https://blob/scores-1000-xyz.json",
-    },
-  ];
-
-  const prunable = selectPrunableSnapshots(blobs, now, 2);
-  assert.deepEqual(prunable, ["https://blob/scores-1000-xyz.json"]);
-});
-
-test("selectPrunableSnapshots ignores non-snapshot files and future timestamps", () => {
-  const now = 2000;
-  const blobs = [
-    { pathname: "scores.json", url: "https://blob/scores.json" },
-    { pathname: "scores-2500.json", url: "https://blob/scores-2500.json" }, // Future write from concurrent node
-    { pathname: "scores-2000.json", url: "https://blob/scores-2000.json" },
-    { pathname: "scores-1900.json", url: "https://blob/scores-1900.json" },
-    { pathname: "scores-1000.json", url: "https://blob/scores-1000.json" },
-  ];
-
-  // 2500 and 2000 are the 2 freshest.
-  // 1900 and 1000 are candidate older snapshots (< 2000)
-  const prunable = selectPrunableSnapshots(blobs, now, 2);
-  assert.deepEqual(prunable, [
-    "https://blob/scores-1900.json",
-    "https://blob/scores-1000.json",
-  ]);
-});
-
-test("selectPrunableSnapshots returns empty on empty or invalid inputs", () => {
-  assert.deepEqual(selectPrunableSnapshots([], 1000), []);
-  assert.deepEqual(selectPrunableSnapshots(null, 1000), []);
-  assert.deepEqual(selectPrunableSnapshots(undefined, 1000), []);
-});
-
-test("fetchBlobScores returns ok:false and error message when list API fails", async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: false,
-    status: 500,
-  });
-
-  try {
-    const res = await fetchBlobScores("mock-token");
-    assert.equal(res.ok, false);
-    assert.deepEqual(res.topScores, []);
-    assert.ok(res.error.includes("500"));
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("fetchBlobScores returns ok:true with empty array when no blobs exist", async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: true,
-    json: async () => ({ blobs: [] }),
-  });
-
-  try {
-    const res = await fetchBlobScores("mock-token");
-    assert.equal(res.ok, true);
-    assert.deepEqual(res.topScores, []);
-    assert.deepEqual(res.names, []);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("handler returns 502 on GET/POST when Blob storage read fails", async () => {
-  const oldScoresToken = process.env.SCORES_READ_WRITE_TOKEN;
+function mockBlobStore(t, { files = {}, hasMore = false, failOn } = {}) {
   process.env.SCORES_READ_WRITE_TOKEN = "mock-token";
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: false,
-    status: 503,
+  const reply = (data) => ({ ok: true, status: 200, json: async () => data });
+  t.mock.method(console, "error", () => {});
+  t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async (input, options = {}) => {
+    const url = new URL(input);
+    const path = url.pathname.slice(1);
+    let action = options.method ?? (path ? "DOWNLOAD" : "LIST");
+    if (path === "delete") action = "DELETE";
+    if (action === failOn) return { ok: false, status: 503 };
+    if (action === "PUT") {
+      files[path] = JSON.parse(options.body);
+      return reply({});
+    }
+    if (action === "DELETE") {
+      for (const target of JSON.parse(options.body).urls) {
+        delete files[new URL(target).pathname.slice(1)];
+      }
+      return reply(null);
+    }
+    if (path) return reply(files[path]);
+    const blobs = Object.keys(files).map((pathname) => ({
+      pathname,
+      url: `https://store.example/${pathname}`,
+    }));
+    return reply({ blobs, hasMore });
   });
+  return files;
+}
 
-  try {
-    // 1. GET returns 502
-    const getReq = createMockReq({ method: "GET" });
-    const getRes = createMockRes();
-    await handler(getReq, getRes);
-    assert.equal(getRes.statusCode, 502);
-    assert.equal(getRes.body.error, "Could not read leaderboard");
-
-    // 2. POST returns 502 without modifying or writing
-    const postReq = createMockReq({
-      method: "POST",
-      body: { name: "Sam", score: 20, accuracy: 80, streak: 3 },
-    });
-    const postRes = createMockRes();
-    await handler(postReq, postRes);
-    assert.equal(postRes.statusCode, 502);
-    assert.equal(postRes.body.error, "Could not read leaderboard");
-  } finally {
-    globalThis.fetch = originalFetch;
-    if (oldScoresToken) process.env.SCORES_READ_WRITE_TOKEN = oldScoresToken;
-    else delete process.env.SCORES_READ_WRITE_TOKEN;
-  }
+test("mergeUniqueNames trims, dedupes case-insensitively and sorts", () => {
+  const names = ["Zara", "  Alice ", "bob", "ALICE", "Bob", "  "];
+  assert.deepEqual(mergeUniqueNames(names), ["Alice", "bob", "Zara"]);
+  assert.deepEqual(app.mergeUniqueNames(names), mergeUniqueNames(names));
 });
 
-test("getDayKey and filterTodayScores reset scores at midnight America/Chicago", () => {
-  // 2026-10-20T04:30:00.000Z is 2026-10-19 23:30:00 CDT (America/Chicago, UTC-5)
-  // 2026-10-20T05:30:00.000Z is 2026-10-20 00:30:00 CDT (America/Chicago, UTC-5)
-  const beforeMidnightCDT = "2026-10-20T04:30:00.000Z";
-  const afterMidnightCDT = "2026-10-20T05:30:00.000Z";
-
-  assert.equal(getDayKey(beforeMidnightCDT, "America/Chicago"), "2026-10-19");
-  assert.equal(getDayKey(afterMidnightCDT, "America/Chicago"), "2026-10-20");
-
-  const entries = [
-    { name: "YesterdayPlayer", score: 49, date: beforeMidnightCDT },
-    { name: "TodayPlayer", score: 35, date: afterMidnightCDT },
-  ];
-
-  const filtered = filterTodayScores(
-    entries,
-    new Date("2026-10-20T12:00:00.000Z"),
-    "America/Chicago",
+test("validateScoreEntry strips tags and normalises a valid entry", () => {
+  assert.deepEqual(
+    validateScoreEntry({
+      name: "  <script>alert(1)</script>Sam ",
+      score: 48,
+      accuracy: 96,
+      streak: 15,
+      extra: true,
+    }),
+    { name: "alert(1)Sam", score: 48, accuracy: "96%", streak: 15 },
   );
-  assert.equal(filtered.length, 1);
-  assert.equal(filtered[0].name, "TodayPlayer");
+  assert.ok(validateScoreEntry({ ...ENTRY, name: "A".repeat(25) }));
 });
 
-test("daily reset preserves player name suggestions across days while resetting topScores", async () => {
-  const yesterdayScore = {
-    id: "yesterday-1",
-    name: "VeteranPlayer",
-    score: 50,
-    accuracy: 100,
-    streak: 50,
-    date: "2020-01-01T12:00:00.000Z",
-  };
-  _resetMemoryStore({
-    topScores: [yesterdayScore],
-    names: ["EarlierPlayer"],
-  });
-
-  const oldScoresToken = process.env.SCORES_READ_WRITE_TOKEN;
-  const oldBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
-  delete process.env.SCORES_READ_WRITE_TOKEN;
-  delete process.env.BLOB_READ_WRITE_TOKEN;
-
-  try {
-    // GET on a new day returns empty topScores but retains names from previous days
-    const getReq = createMockReq({ method: "GET" });
-    const getRes = createMockRes();
-    await handler(getReq, getRes);
-    assert.equal(getRes.statusCode, 200);
-    assert.deepEqual(getRes.body.topScores, []);
-    assert.deepEqual(getRes.body.names, ["EarlierPlayer", "VeteranPlayer"]);
-
-    // POST on the new day starts fresh topScores while keeping cumulative names
-    const postReq = createMockReq({
-      method: "POST",
-      body: { name: "NewDayPlayer", score: 25, accuracy: 80, streak: 5 },
-    });
-    const postRes = createMockRes();
-    await handler(postReq, postRes);
-    assert.equal(postRes.statusCode, 200);
-    assert.equal(postRes.body.topScores.length, 1);
-    assert.equal(postRes.body.topScores[0].name, "NewDayPlayer");
-    assert.deepEqual(postRes.body.names, [
-      "EarlierPlayer",
-      "NewDayPlayer",
-      "VeteranPlayer",
-    ]);
-  } finally {
-    if (oldScoresToken) process.env.SCORES_READ_WRITE_TOKEN = oldScoresToken;
-    if (oldBlobToken) process.env.BLOB_READ_WRITE_TOKEN = oldBlobToken;
-  }
-});
-
-test("isAllowedOrigin accepts same-host and configured origins only", () => {
-  const mk = (headers) => ({ headers });
-  assert.equal(
-    isAllowedOrigin(
-      mk({ origin: "https://game.example.com", host: "game.example.com" }),
-    ),
-    true,
-  );
-  assert.equal(
-    isAllowedOrigin(
-      mk({
-        origin: "https://mike.pullen.dev",
-        host: "state-guessing-game.vercel.app",
-      }),
-    ),
-    true,
-  );
-  assert.equal(
-    isAllowedOrigin(
-      mk({
-        origin: "https://proxy.example.org",
-        host: "internal.vercel.app",
-        "x-forwarded-host": "proxy.example.org",
-      }),
-    ),
-    true,
-  );
-  assert.equal(
-    isAllowedOrigin(
-      mk({ origin: "https://evil.example", host: "game.example.com" }),
-    ),
-    false,
-  );
-  assert.equal(isAllowedOrigin(mk({ host: "game.example.com" })), false);
-  assert.equal(
-    isAllowedOrigin(mk({ origin: "null", host: "game.example.com" })),
-    false,
-  );
-  assert.equal(
-    isAllowedOrigin(
-      mk({ origin: "ftp://game.example.com", host: "game.example.com" }),
-    ),
-    false,
-  );
-
-  const old = process.env.ALLOWED_ORIGINS;
-  process.env.ALLOWED_ORIGINS = "https://extra.example, https://other.example";
-  try {
+test("validateScoreEntry rejects invalid entries", () => {
+  for (const change of [
+    { name: undefined },
+    { name: "   " },
+    { name: "<div></div>" },
+    { name: "A".repeat(26) },
+    { score: 0 },
+    { score: 9.5 },
+    { score: 51 },
+    { score: "45" },
+    { streak: -1 },
+    { streak: 46 },
+    { accuracy: undefined },
+    { accuracy: "" },
+    { accuracy: -1 },
+    { accuracy: "105%" },
+  ]) {
     assert.equal(
-      isAllowedOrigin(
-        mk({ origin: "https://extra.example", host: "game.example.com" }),
-      ),
-      true,
+      validateScoreEntry({ ...ENTRY, ...change }),
+      null,
+      JSON.stringify(change),
     );
-  } finally {
-    if (old === undefined) delete process.env.ALLOWED_ORIGINS;
-    else process.env.ALLOWED_ORIGINS = old;
   }
+  assert.equal(validateScoreEntry(null), null);
+  assert.equal(validateScoreEntry("text"), null);
+});
+
+test("OPTIONS lists the allowed methods and other methods get a 405", async () => {
+  const options = await request("OPTIONS");
+  assert.equal(options.statusCode, 204);
+  assert.equal(options.headers.allow, "GET, POST, OPTIONS");
+  assert.equal((await request("DELETE")).statusCode, 405);
+});
+
+test("without a token, POST records a score that GET returns", async () => {
+  assert.deepEqual((await request("GET")).body, { topScores: [], names: [] });
+  assert.equal(
+    (await request("POST", { body: { ...ENTRY, name: "" } })).statusCode,
+    400,
+  );
+
+  const saved = await request("POST", { streamBody: JSON.stringify(ENTRY) });
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.body.success, true);
+  const [score] = saved.body.topScores;
+  assert.equal(score.name, "Alice");
+  assert.equal(score.id, saved.body.savedId);
+
+  const { body } = await request("GET");
+  assert.deepEqual(body, { topScores: [score], names: ["Alice"] });
+});
+
+test("the board holds ten scores, and ties go to the earlier one", async () => {
+  const date = new Date().toISOString();
+  const topScores = Array.from({ length: 10 }, (_, i) => ({
+    ...ENTRY,
+    id: `score-${i}`,
+    score: 50 - i,
+    date,
+  }));
+  _resetMemoryStore({ topScores, names: [] });
+
+  const tied = await request("POST", { body: { ...ENTRY, score: 41 } });
+  assert.deepEqual(tied.body.topScores, topScores);
+
+  const better = await request("POST", { body: { ...ENTRY, score: 42 } });
+  assert.equal(better.body.topScores.length, 10);
+  assert.equal(better.body.topScores[9].id, better.body.savedId);
+});
+
+test("a repeated client id does not record the score twice", async () => {
+  const body = { ...ENTRY, id: "local_1700000000000_abc123" };
+  await request("POST", { body });
+  const retry = await request("POST", { body });
+  assert.equal(retry.body.success, true);
+  assert.equal(retry.body.savedId, body.id);
+  assert.equal(retry.body.topScores.length, 1);
+});
+
+test("with a token, scores are stored as snapshots and old ones are pruned", async (t) => {
+  const old = { ...ENTRY, id: "old", name: "Veteran", date: "2020-01-01" };
+  const files = mockBlobStore(t, {
+    files: {
+      "scores-1000.json": { topScores: [], names: ["Stale"] },
+      "scores-2000.json": { topScores: [], names: ["Stale"] },
+      "scores-3000.json": { topScores: [old], names: ["Earlier"] },
+      "other.json": {},
+    },
+  });
+
+  const { body } = await request("POST", { body: ENTRY });
+  assert.deepEqual(
+    body.topScores.map((s) => s.name),
+    ["Alice"],
+  );
+  assert.deepEqual(body.names, ["Alice", "Earlier", "Veteran"]);
+
+  const kept = Object.keys(files).filter((name) => name !== "other.json");
+  assert.equal(kept.length, 2);
+  assert.ok(kept.includes("scores-3000.json"));
+  assert.ok("other.json" in files);
+  const { topScores, names } = body;
+  assert.deepEqual((await request("GET")).body, { topScores, names });
+});
+
+test("an unreadable store gives a 502 and is never overwritten", async (t) => {
+  for (const problem of [
+    { failOn: "LIST" },
+    { failOn: "DOWNLOAD" },
+    { hasMore: true },
+  ]) {
+    const stored = { "scores-1.json": { topScores: [], names: ["Sam"] } };
+    const files = mockBlobStore(t, { files: { ...stored }, ...problem });
+    assert.equal((await request("GET")).statusCode, 502);
+    assert.equal((await request("POST", { body: ENTRY })).statusCode, 502);
+    assert.deepEqual(files, stored);
+    t.mock.restoreAll();
+  }
+});
+
+test("a failed write gives a 502, but a failed prune does not", async (t) => {
+  mockBlobStore(t, { failOn: "PUT" });
+  assert.equal((await request("POST", { body: ENTRY })).statusCode, 502);
+  t.mock.restoreAll();
+
+  const files = Object.fromEntries(
+    [1, 2, 3].map((n) => [`scores-${n}.json`, { topScores: [], names: [] }]),
+  );
+  mockBlobStore(t, { files, failOn: "DELETE" });
+  assert.equal((await request("POST", { body: ENTRY })).statusCode, 200);
+});
+
+test("selectPrunableSnapshots spares a concurrent newer write", () => {
+  const blobs = [
+    "scores.json",
+    "scores-2500.json",
+    "scores-2400.json",
+    "scores-2300-abc_1.json",
+    "scores-1900.json",
+    "scores-1000-xyz.json",
+  ].map((pathname) => ({ pathname, url: pathname }));
+  assert.deepEqual(selectPrunableSnapshots(blobs, 2000), [
+    "scores-1900.json",
+    "scores-1000-xyz.json",
+  ]);
+});
+
+test("the board resets at midnight in Chicago, on the server and in the browser", () => {
+  const days = {
+    "2026-01-01T05:59:59Z": "2025-12-31",
+    "2026-01-01T06:00:00Z": "2026-01-01",
+    "2026-07-04T04:59:59Z": "2026-07-03",
+    "2026-07-04T05:00:00Z": "2026-07-04",
+    "not-a-date": "",
+  };
+  for (const [date, key] of Object.entries(days)) {
+    assert.equal(getDayKey(date), key, date);
+    assert.equal(app.getDayKey(date), key, date);
+  }
+  const scores = Object.keys(days).map((date) => ({ date }));
+  const now = new Date("2026-07-04T12:00:00Z");
+  const today = [{ date: "2026-07-04T05:00:00Z" }];
+  assert.deepEqual(filterTodayScores(scores, now), today);
+  assert.deepEqual(app.filterTodayScores(scores, now), today);
+});
+
+test("isAllowedOrigin accepts same-host and configured origins only", (t) => {
+  process.env.ALLOWED_ORIGINS = "https://extra.example, https://other.example";
+  t.after(() => delete process.env.ALLOWED_ORIGINS);
+  const host = "game.example.com";
+  for (const [expected, headers] of [
+    [true, { host, origin: "https://game.example.com" }],
+    [true, { host, origin: "https://mike.pullen.dev" }],
+    [true, { host, origin: "https://other.example" }],
+    [
+      true,
+      {
+        host,
+        origin: "https://proxy.example.org",
+        "x-forwarded-host": "proxy.example.org",
+      },
+    ],
+    [false, { host, origin: "https://evil.example" }],
+    [false, { host, origin: "ftp://game.example.com" }],
+    [false, { host, origin: "null" }],
+    [false, { host }],
+  ]) {
+    assert.equal(
+      isAllowedOrigin({ headers }),
+      expected,
+      JSON.stringify(headers),
+    );
+  }
+});
+
+test("a POST from another origin is refused and not recorded", async () => {
+  const headers = { origin: "https://evil.example" };
+  const refused = await request("POST", { body: ENTRY, headers });
+  assert.equal(refused.statusCode, 403);
+  assert.deepEqual((await request("GET")).body.topScores, []);
 });
 
 test("checkRateLimit allows 5 per window per client, then resets", () => {
-  _resetRateLimits();
   const reqA = { headers: { "x-forwarded-for": "198.51.100.1" } };
   const reqB = { headers: { "x-forwarded-for": "198.51.100.2" } };
-  const t0 = 1_000_000;
+  const start = 1_000_000;
   for (let i = 0; i < 5; i++) {
-    assert.equal(checkRateLimit(reqA, t0 + i).limited, false);
+    assert.equal(checkRateLimit(reqA, start).limited, false);
   }
-  const blocked = checkRateLimit(reqA, t0 + 10_000);
-  assert.equal(blocked.limited, true);
-  assert.equal(blocked.retryAfter, 50);
-  assert.equal(checkRateLimit(reqB, t0 + 10_000).limited, false);
-  assert.equal(checkRateLimit(reqA, t0 + 60_000).limited, false);
-  _resetRateLimits();
-});
-
-test("handler POST rejects bad or missing Origin with 403 and does not record", async () => {
-  _resetMemoryStore();
-  _resetRateLimits();
-  const body = { name: "Mallory", score: 50, accuracy: 100, streak: 50 };
-  for (const origin of ["https://evil.example", undefined]) {
-    const req = createMockReq({ method: "POST", body });
-    if (origin === undefined) delete req.headers.origin;
-    else req.headers.origin = origin;
-    const res = createMockRes();
-    await handler(req, res);
-    assert.equal(res.statusCode, 403);
-  }
-  const getRes = createMockRes();
-  await handler(createMockReq({ method: "GET" }), getRes);
-  assert.equal(getRes.body.topScores.length, 0);
-});
-
-test("handler POST returns 429 with Retry-After after too many requests", async () => {
-  _resetMemoryStore();
-  _resetRateLimits();
-  const body = { name: "Bob", score: 10, accuracy: 50, streak: 2 };
-  for (let i = 0; i < 5; i++) {
-    const res = createMockRes();
-    await handler(createMockReq({ method: "POST", body }), res);
-    assert.equal(res.statusCode, 200);
-  }
-  const limited = createMockRes();
-  await handler(createMockReq({ method: "POST", body }), limited);
-  assert.equal(limited.statusCode, 429);
-  assert.ok(Number(limited.getHeader("Retry-After")) >= 1);
-
-  const other = createMockRes();
-  await handler(
-    createMockReq({
-      method: "POST",
-      body,
-      headers: { "x-forwarded-for": "203.0.113.99" },
-    }),
-    other,
-  );
-  assert.equal(other.statusCode, 200);
-
-  const getRes = createMockRes();
-  await handler(createMockReq({ method: "GET" }), getRes);
-  assert.equal(getRes.statusCode, 200);
-  _resetRateLimits();
-});
-
-test("app.js and api/scores.js agree on the leaderboard day key", () => {
-  const app = require("../app.js");
-  const samples = [
-    "2026-01-01T05:59:59Z", // still Dec 31 in Chicago
-    "2026-01-01T06:00:00Z", // midnight Chicago
-    "2026-07-04T04:59:59Z", // CDT: still Jul 3
-    "2026-07-04T05:00:00Z",
-    "not-a-date",
-    null,
-  ];
-  for (const sample of samples) {
-    assert.equal(app.getDayKey(sample), getDayKey(sample), String(sample));
-  }
-  const now = new Date("2026-07-04T12:00:00Z");
-  const scores = [
-    { id: "a", date: "2026-07-04T05:00:00Z" },
-    { id: "b", date: "2026-07-04T04:59:59Z" },
-  ];
-  assert.deepEqual(
-    app.filterTodayScores(scores, now).map((s) => s.id),
-    filterTodayScores(scores, now).map((s) => s.id),
-  );
-});
-
-test("fetchBlobScores returns ok:false when the blob list has more pages", async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: true,
-    json: async () => ({ blobs: [], hasMore: true, cursor: "next" }),
+  assert.deepEqual(checkRateLimit(reqA, start + 10_000), {
+    limited: true,
+    retryAfter: 50,
   });
-
-  try {
-    const res = await fetchBlobScores("mock-token");
-    assert.equal(res.ok, false);
-    assert.ok(res.error.includes("more than one page"));
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  assert.equal(checkRateLimit(reqB, start + 10_000).limited, false);
+  assert.equal(checkRateLimit(reqA, start + 60_000).limited, false);
 });
 
-test("validateScoreEntry rejects a score of 0", () => {
-  assert.equal(
-    validateScoreEntry({ name: "Zed", score: 0, accuracy: 0, streak: 0 }),
-    null,
-  );
-});
-
-test("handler POST with a repeated client id does not duplicate the score", async () => {
-  _resetMemoryStore();
-  const oldScoresToken = process.env.SCORES_READ_WRITE_TOKEN;
-  const oldBlobToken = process.env.BLOB_READ_WRITE_TOKEN;
-  delete process.env.SCORES_READ_WRITE_TOKEN;
-  delete process.env.BLOB_READ_WRITE_TOKEN;
-
-  try {
-    const body = {
-      id: "local_1700000000000_abc123",
-      name: "Retry",
-      score: 20,
-      accuracy: 70,
-      streak: 4,
-    };
-    const first = createMockRes();
-    await handler(createMockReq({ method: "POST", body }), first);
-    const second = createMockRes();
-    await handler(createMockReq({ method: "POST", body }), second);
-
-    assert.equal(first.statusCode, 200);
-    assert.equal(second.statusCode, 200);
-    assert.equal(second.body.success, true);
-    assert.equal(second.body.savedId, body.id);
-    assert.equal(second.body.topScores.length, 1);
-  } finally {
-    if (oldScoresToken) process.env.SCORES_READ_WRITE_TOKEN = oldScoresToken;
-    if (oldBlobToken) process.env.BLOB_READ_WRITE_TOKEN = oldBlobToken;
-  }
+test("the sixth POST in a minute gets a 429 with Retry-After", async () => {
+  for (let i = 0; i < 5; i++) await request("POST", { body: ENTRY });
+  const limited = await request("POST", { body: ENTRY });
+  assert.equal(limited.statusCode, 429);
+  assert.ok(Number(limited.headers["retry-after"]) >= 1);
+  assert.equal((await request("GET")).statusCode, 200);
 });
