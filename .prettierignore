@@ -3,3 +3,4 @@ package-lock.json
 *.png
 .e2e-root/
 .agents/
+vendor/
