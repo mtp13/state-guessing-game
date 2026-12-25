@@ -36,7 +36,6 @@
 
     /* Status Colors */
     --status-correct: #10b981;
-    --status-correct-hover: #059669;
     --status-incorrect: #ef4444;
     --status-skipped: #f59e0b;
 
@@ -76,7 +75,6 @@
       --focus-ring: #60a5fa;
 
       --status-correct: #10b981;
-      --status-correct-hover: #34d399;
       --status-incorrect: #ef4444;
       --status-skipped: #f59e0b;
 
@@ -541,10 +539,6 @@
     cursor: default;
   }
 
-  .state[data-status="correct"]:hover {
-    fill: var(--status-correct-hover);
-  }
-
   .state[data-status="incorrect"] {
     fill: var(--status-incorrect);
     animation: state-flash-incorrect 400ms ease-in-out;
@@ -561,11 +555,6 @@
     stroke-width: 2.5;
     animation: pulse-revealed 1.2s infinite ease-in-out;
     cursor: default;
-  }
-
-  .state[data-status="revealed"]:focus-visible {
-    stroke: var(--focus-ring);
-    stroke-width: 3.5;
   }
 
   .dc {

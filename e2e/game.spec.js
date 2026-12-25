@@ -311,6 +311,18 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     await expect(page.locator("#status-live")).toContainText(
       "That was Rhode Island",
     );
+
+    await page.evaluate(() => {
+      const colorado = document.getElementById("CO");
+      while (colorado.dataset.status !== "correct") {
+        const name = document.getElementById("target-state-name").textContent;
+        document
+          .querySelector(`.state[data-name="${name.trim()}"]`)
+          .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      }
+    });
+    await page.locator("#CO").hover();
+    await expect(page.locator("#CO")).toHaveCSS("fill", "rgba(0, 0, 0, 0)");
   });
 
   test("gameplay: 3 wrong guesses triggers 3rd strike, reveals target state, and displays game over modal", async ({
