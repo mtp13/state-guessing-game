@@ -14,12 +14,8 @@ Last full code review: against `master` after the D-5 / API hardening / CSS / cl
 
 ### D-14 — Blob API version pinned to 7
 
-- **Where:** `x-api-version: "7"` in four places in `api/scores.js`.
+- **Where:** `blobRequest()` in `api/scores.js`.
 - **Status:** needs verification against live credentials, so it can't be done safely from CI alone. Do it deliberately with the production token.
-
-### D-19 — `createGameState()` accepts three call shapes
-
-- **Status:** left as is. The app only uses `(states, null, { mode })`, but unit tests deliberately exercise the other shapes; simplifying means rewriting those tests for no user-visible gain.
 
 ### D-21 — Startup fetch in Practice mode
 
@@ -32,7 +28,7 @@ Last full code review: against `master` after the D-5 / API hardening / CSS / cl
 
 ### D-27 (remaining) — Leaderboard day vs. displayed date
 
-- The leaderboard day resets at midnight US Central, while dates display in the viewer's local time, so a player in another time zone can see an unexpected date. The duplicated day-key logic is now covered by a parity test.
+- The leaderboard day resets at midnight US Central, while dates display in the viewer's local time, so a player in another time zone can see an unexpected date. The duplicated day-key logic is covered by a test that runs both copies.
 - **Optional:** label the leaderboard "resets midnight CT".
 
 ### D-28 — Shared standards still describe the old push/CI workflow
