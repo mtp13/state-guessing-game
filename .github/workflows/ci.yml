@@ -58,7 +58,7 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium webkit
+        run: npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E and accessibility tests
         run: npm run test:e2e
