@@ -6,7 +6,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
   let pageErrors = [];
   let cspViolations = [];
 
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
     consoleErrors = [];
     pageErrors = [];
     cspViolations = [];
@@ -71,6 +71,15 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
         });
       }
     });
+
+    if (!testInfo.tags.includes("@3d")) {
+      await page.route("**/scene/scene.js", (route) =>
+        route.fulfill({
+          contentType: "text/javascript",
+          body: 'export const createScene = () => { throw new Error("3D is off"); };',
+        }),
+      );
+    }
   });
 
   // States overlap or are tiny, so guesses skip the pointer hit test.
@@ -110,7 +119,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     expect(cspViolations, "Expected zero CSP violations").toEqual([]);
   });
 
-  test("accessibility: zero axe violations in light, dark, mid-game, game over and leaderboard", async ({
+  test("accessibility: zero axe violations in light, dark, mid-game, game over and leaderboard @3d", async ({
     page,
   }) => {
     await page.goto("./");
@@ -162,7 +171,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     await expect(mute).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("3D map: starts under the CSP, and a tap pad guesses its small state", async ({
+  test("3D map: starts under the CSP, and a tap pad guesses its small state @3d", async ({
     page,
   }) => {
     await page.goto("./");
@@ -369,7 +378,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     // Browser logs "Failed to load resource: the server responded with a status of 502" to console on 502
     consoleErrors = consoleErrors.filter((msg) => !msg.includes("502"));
   });
-  test("fallback: the game plays without WebGL or Web Audio", async ({
+  test("fallback: the game plays without WebGL or Web Audio @3d", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -392,7 +401,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
   // page fits the screen with no scrolling and the map gets the spare height.
   for (const [label, width, height, minMapShare] of [
     ["folding phone opened, landscape", 1000, 760, 0.6],
-    ["phone, landscape", 844, 390, 0.85],
+    ["phone, landscape @3d", 844, 390, 0.85],
   ]) {
     test.describe(`layout: ${label}`, () => {
       test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });

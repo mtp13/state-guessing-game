@@ -249,6 +249,10 @@ npx esbuild package/build/three.module.js --bundle --minify --format=esm \
   accessibility (`@axe-core/playwright`) in Desktop Chromium. The 3D map is
   drawn in software there, so Playwright runs two workers with long timeouts.
   Run both before committing.
+- **3D in E2E:** only tests with `@3d` in the title load `scene/scene.js`;
+  `beforeEach` swaps it for a stub in the rest, so they run on the flat map. Add
+  the tag only when a test needs the 3D map: drawing it in software takes most
+  of a test's time in CI.
 - **E2E specs must import `test` and `expect` from `./csp-fixture`, not from
   `@playwright/test`.** The local `python3 -m http.server` sends no headers, so
   the fixture reads the CSP from `vercel.json` and adds it to every same-origin
