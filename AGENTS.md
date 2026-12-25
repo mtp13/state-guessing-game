@@ -303,30 +303,25 @@ npx esbuild package/build/three.module.js --bundle --minify --format=esm \
 
 - The repo is on GitHub at `mtp13/state-guessing-game` (remote `origin`), and
   `master` is the default branch.
-- Before making changes, check the current branch. If you're on `master`, create
-  a feature branch first (`feat/…`, `fix/…`, `chore/…`, `docs/…`). If you're
-  already on a feature branch for related work, keep using it. Once a PR is
-  merged, start new work on a fresh branch from an up-to-date `master`, and
-  never push to a merged branch.
+- Work on a feature branch (`feat/…`, `fix/…`, `chore/…`, `docs/…`) from an
+  up-to-date `master`, and never push to a merged branch. Two exceptions go
+  straight to `master` with no branch and no review: small edits to
+  `deferred-review-items.md`, and trivial changes (copy tweaks, CSS values, data
+  entries and docs). Anything with logic, or touching `vercel.json`, headers or
+  CSP, dependencies or workflows, is not trivial.
 - Commit locally as often as you like, but push once per unit of work: every
   push to `master` is a Vercel deployment and every PR push is a CI run. Don't
   push WIP commits, and batch review fixes into one push.
-- When the work is finished, run `npm run format`, then `npm run lint`,
-  `npm test` and `npm run test:e2e`. Commit only once all of them pass, then
-  push the branch and open a pull request against `master` with `gh pr create`.
-  Every commit must be formatted, not just the last one before a PR. Give the PR
-  a summary and test notes. You don't need to ask first. If a PR is already open
-  for the branch, push to update it.
-- **Mandatory PR review before merge:** Every PR must be reviewed after being
-  submitted (`gh pr create`) and before merging. Run `review-pr <n>` with the
-  PR's head commit checked out (`review-pr -h` explains it). It asks two models
-  through OpenCode, by default GPT 6.1 Sol and Gemini 4 Argon, and prints each
-  review. Address any blockers, and keep a persistent list in
-  `deferred-review-items.md` for items not implemented immediately that need
-  future consideration. If further commits are pushed to the PR, re-run the
-  review on the updated PR. Never merge a PR without green CI checks and either
-  every reviewer approving or Mike saying to merge it.
-- Use the `gh` CLI for PRs, issues and checking CI runs. Each PR runs CI through
-  GitHub Actions; check it with `gh pr checks` and fix any failures.
-- Never commit to, push to or force-push `master` directly. Small edits to
-  `deferred-review-items.md` go straight to `master` with no PR and no review.
+- Run `npm run format`, then `npm run lint`, `npm test` and `npm run test:e2e`
+  before every commit. Every commit must be formatted, not just the last one.
+- **Review before landing on `master`:** have the Antigravity CLI review
+  `git diff master...HEAD` with the Gemini Neon (Medium) model
+  (`agy --model gemini-4-neon-medium -p "<prompt>"`, or its successor Gemini
+  model). Fix the issues it finds and ask again until it approves. Keep a
+  persistent list in `deferred-review-items.md` for items not implemented
+  immediately that need future consideration.
+- Once approved, squash the branch into clean linear commits, then fast-forward
+  `master` (`git merge --ff-only`, no merge commits) and push, or merge a pull
+  request. Give a pull request a summary and test notes, and merge it only when
+  its CI checks are green (`gh pr checks`).
+- Never force-push `master`.
