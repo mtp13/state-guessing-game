@@ -496,6 +496,10 @@
     overflow: visible;
   }
 
+  .map-container svg:focus:not(:focus-visible) {
+    outline: none;
+  }
+
   .scene {
     position: absolute;
     inset: 0;
