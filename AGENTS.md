@@ -5,10 +5,9 @@ Guidance for AI coding agents (Claude Code, Gemini CLI, Codex, etc.) working in 
 
 ## Project
 
-A modern, accessible US State Guessing Game for desktop and mobile, written in plain HTML, CSS and JavaScript. Players are prompted to locate states on an interactive SVG map across two distinct modes: a 3-strikes elimination Challenge mode with target reveals and an online leaderboard, and a low-pressure, self-paced Practice mode with total guess tracking and local personal best records. Includes synthesized audio feedback, streak tracking, all-time top 10 leaderboard with player name autocomplete, and canvas confetti upon completion.
+A modern, accessible US State Guessing Game for desktop and mobile, written in plain HTML, CSS and JavaScript. Players are prompted to locate states on an interactive SVG map, drawn as a 3D raised-relief map with three.js, across two distinct modes: a 3-strikes elimination Challenge mode with target reveals and an online leaderboard, and a low-pressure, self-paced Practice mode with total guess tracking and local personal best records. Includes synthesized audio feedback, streak tracking, all-time top 10 leaderboard with player name autocomplete, and a fireworks finale upon completion.
 
-- **Dev dependencies for tooling are allowed, runtime dependencies are not, and there must never be a build step.** Don't add frameworks, runtime npm packages, a bundler or a build pipeline unless asked.
-- The browser loads `states-data.js` and `app.js` directly as classic `<script>` tags, not ES modules.
+- **There must never be a build step.** The browser loads `states-data.js` and `app.js` directly as classic `<script>` tags, and `app.js` imports the ES modules in `scene/`. Runtime libraries are fine when they are self-hosted in `vendor/`.
 - Serverless scoring endpoint in `api/scores.js` uses standard Node.js without runtime dependencies, integrating with Vercel Blob via its REST API.
 
 ## Commands
@@ -30,25 +29,27 @@ CI (`.github/workflows/ci.yml`) runs two jobs on Node 22 for pull requests and p
 
 ## Layout
 
-| File                                                | Purpose                                                                                  |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `index.html`                                        | All markup: interactive SVG map, prompt banner, score HUD, strikes counter, modals       |
-| `app.js`                                            | All game logic: pure quiz engine, 3-strikes rule, DOM binding, leaderboard, Web Audio    |
-| `api/scores.js`                                     | Serverless endpoint: Vercel Blob REST integration, Top 10 high scores, unique names list |
-| `states-data.js`                                    | Master dataset of 50 US states (postal IDs, names, capitals, regions, coordinates)       |
-| `style.css`                                         | Styles, organised in `@layer reset, base, theme, components, utilities`                  |
-| `reset.css`                                         | The `reset` layer                                                                        |
-| `map.svg`                                           | Vector source for the US map paths                                                       |
-| `manifest.webmanifest`                              | Web app manifest                                                                         |
-| `favicon.png`, `icon-{180,192,512}.png`, `icon.svg` | Favicon, iOS touch icon (180×180), and app icons                                         |
-| `vercel.json`, `.vercelignore`                      | Security/CSP and cache headers, plus deploy exclusion list                               |
-| `deferred-review-items.md`                          | Persistent tracking of automated and manual review items across PRs                      |
-| `tests/app.test.js`                                 | Unit tests for pure game logic functions (including 3-strikes rule)                      |
-| `tests/scores.test.js`                              | Unit tests for scoring, sorting, name deduplication, and input validation                |
-| `tests/states-data.test.js`                         | Unit tests validating dataset integrity and completeness                                 |
-| `tests/markup.test.js`                              | Static assets, markup structure, relative paths, and CSP compliance tests                |
-| `e2e/game.spec.js`, `playwright.config.js`          | Real-browser Playwright E2E, gameplay, layout, strikes, leaderboard, and axe a11y tests  |
-| `e2e/csp-fixture.js`                                | Playwright fixture that applies the `vercel.json` CSP to every HTML document             |
+| File                                                | Purpose                                                                                                                                       |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.html`                                        | All markup: interactive SVG map, prompt banner, score HUD, strikes counter, modals                                                            |
+| `app.js`                                            | All game logic: pure quiz engine, 3-strikes rule, DOM binding, leaderboard, Web Audio                                                         |
+| `api/scores.js`                                     | Serverless endpoint: Vercel Blob REST integration, Top 10 high scores, unique names list                                                      |
+| `scene/`                                            | three.js renderer behind the SVG map: `scene.js` (entry), `shapes.js`, `bake.js`, `land.js`, `ocean.js`, `effects.js`, `post.js`, `passes.js` |
+| `vendor/`                                           | Self-hosted three.js (one minified ES module) and its MIT license                                                                             |
+| `states-data.js`                                    | Master dataset of 50 US states (postal IDs, names, capitals, regions, coordinates)                                                            |
+| `style.css`                                         | Styles, organised in `@layer reset, base, theme, components, utilities`                                                                       |
+| `reset.css`                                         | The `reset` layer                                                                                                                             |
+| `map.svg`                                           | Vector source for the US map paths                                                                                                            |
+| `manifest.webmanifest`                              | Web app manifest                                                                                                                              |
+| `favicon.png`, `icon-{180,192,512}.png`, `icon.svg` | Favicon, iOS touch icon (180×180), and app icons                                                                                              |
+| `vercel.json`, `.vercelignore`                      | Security/CSP and cache headers, plus deploy exclusion list                                                                                    |
+| `deferred-review-items.md`                          | Persistent tracking of automated and manual review items across PRs                                                                           |
+| `tests/app.test.js`                                 | Unit tests for pure game logic functions (including 3-strikes rule)                                                                           |
+| `tests/scores.test.js`                              | Unit tests for scoring, sorting, name deduplication, and input validation                                                                     |
+| `tests/states-data.test.js`                         | Unit tests validating dataset integrity and completeness                                                                                      |
+| `tests/markup.test.js`                              | Static assets, markup structure, relative paths, and CSP compliance tests                                                                     |
+| `e2e/game.spec.js`, `playwright.config.js`          | Real-browser Playwright E2E, gameplay, layout, strikes, leaderboard, and axe a11y tests                                                       |
+| `e2e/csp-fixture.js`                                | Playwright fixture that applies the `vercel.json` CSP to every HTML document                                                                  |
 
 ## How `app.js` works
 
@@ -65,7 +66,26 @@ CI (`.github/workflows/ci.yml`) runs two jobs on Node 22 for pull requests and p
 - **Daily Top 10 leaderboard & autocomplete:** Persists today's top 10 scores (resetting daily at midnight US Central Time, `America/Chicago`) and retains unique player names across days via `./api/scores` with fallback to `localStorage`. Player names are suggested via a `<datalist>` to prevent duplicate spellings.
 - **DOM lookups belong in `bindDomElements()`.** Element references and collections (SVG paths, modals, buttons, mode toggles) are queried there, which `initializeApp()` calls on startup. If you add an element, look it up in `bindDomElements()`, never at the top level.
 - **Sound effects:** Web Audio API synthesizer generates synthetic beeps, chords, and clicks on demand (`playSound()`) without external audio files, respecting mute preferences saved in `localStorage`.
-- **Celebration:** Canvas confetti runs dynamically via `startConfetti()` and `stopConfetti()` when the quiz is finished, respecting `prefers-reduced-motion`.
+- **Celebration:** When the quiz is finished, `celebrate()` runs the 3D finale (dusk, fireworks, paper confetti) and the results dialog opens 4.2 seconds later, or at once with `prefers-reduced-motion`. A Practice personal best is saved before that wait, by `recordPracticeBest()`. If WebGL is unavailable, `startConfetti()` and `stopConfetti()` draw the older 2D confetti instead.
+
+## How `scene/` works
+
+- **The SVG stays the real map.** It sits on top of the canvas, invisible once `body[data-scene="ready"]` is set, and handles every click, key press and screen reader label. The scene draws what the paths' `data-status` says, and `app.js` reports events with `scene.correct()`, `wrong()`, `reveal()`, `celebrate()` and `calm()`. The scene never changes game state. Without WebGL the SVG shows as a flat map and the game plays the same.
+- **Nothing in the art may give away an answer:** no names, landmarks or per-state decoration, and nothing that reacts to the current target before a guess.
+- **Alignment:** one world unit is one SVG unit, with `y` flipped. The camera looks straight down and `applyLayout()` shears it by `TILT`, so the land's top surface (`z = 0`) lines up exactly with the SVG while its south-facing cliffs show. Lifting a state moves it up the screen.
+- **Terrain:** there are no image files. `bake.js` draws the mountain ranges in `RANGES` (lines in SVG units) with eroded noise, then bakes slope, shade, color, distance to the nearest border and the sea shelf into textures. They are baked again on `webglcontextrestored`.
+- **Tap pads:** the eight smallest states also have a `.pad` circle offshore in `index.html`, joined to the state by a line and carrying its ID in `data-for`. They are for touch only: hidden from screen readers and not focusable, because the state itself already is. Keep each pad at least 31 units from other states' land and 60 from the next pad, so their tap areas never overlap.
+- **Post-processing:** the scene renders to a half-float target, then `post.js` adds bloom, shockwaves, tone mapping and grain. Colors above 1 glow. `post.js` and `passes.js` came from Astro Drift.
+- The number of lights is fixed, because three.js recompiles its shaders when the number changes. In shaders, never give `pow()` a negative base or `smoothstep()` a first edge above the second: they can differ on Apple GPUs.
+- `watchSpeed()` lowers the resolution on slow devices and puts it back if that didn't help. With `prefers-reduced-motion` the scene draws a new frame only when something changes.
+
+To update three.js, run this in an empty folder and copy the result over `vendor/three.module.min.js` (currently 0.188.0):
+
+```sh
+npm pack three@<version> && tar xzf three-*.tgz
+npx esbuild package/build/three.module.js --bundle --minify --format=esm \
+  --legal-comments=inline --outfile=three.module.min.js
+```
 
 ## How `api/scores.js` works
 

@@ -66,6 +66,37 @@ test("index.html inline SVG contains all 50 state paths matching states-data.js"
   }
 });
 
+test("every small-state tap pad points at a real state", () => {
+  const { STATES } = require("../states-data.js");
+  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
+  const pads = [...html.matchAll(/class="pad" data-for="([^"]*)"/g)];
+  assert.ok(pads.length > 0);
+  for (const [, id] of pads) {
+    assert.ok(
+      STATES.some((state) => state.id === id),
+      `Unknown state: ${id}`,
+    );
+  }
+});
+
+test("parsePath reads packed numbers, implicit repeats and islands", async () => {
+  const { parsePath } = await import("../scene/shapes.js");
+  assert.deepEqual(parsePath("m 10,10 5,0 v 5 h -5 z m 20,.5-4,0 0,4 z"), [
+    [
+      [10, 10],
+      [15, 10],
+      [15, 15],
+      [10, 15],
+    ],
+    [
+      [30, 10.5],
+      [26, 10.5],
+      [26, 14.5],
+    ],
+  ]);
+  assert.throws(() => parsePath("m 0,0 c 1,1 2,2 3,3 z"), /Unsupported/);
+});
+
 test("keeps every in-page href and src relative (no root-anchored paths)", () => {
   const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
   const refs = [...html.matchAll(/\b(?:href|src)="([^"]*)"/g)].map((m) => m[1]);

@@ -301,6 +301,18 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     await expect(page.locator("#target-state-name")).toHaveText(targetName);
   });
 
+  test("3D map: starts under the CSP, and a tap pad guesses its small state", async ({
+    page,
+  }) => {
+    await page.goto("./");
+    await expect(page.locator("body")).toHaveAttribute("data-scene", "ready");
+
+    await page.locator('.pad[data-for="RI"]').click();
+    await expect(page.locator("#status-live")).toContainText(
+      "That was Rhode Island",
+    );
+  });
+
   test("gameplay: 3 wrong guesses triggers 3rd strike, reveals target state, and displays game over modal", async ({
     page,
   }) => {
@@ -324,8 +336,11 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     await expect(page.locator("#strikes-count")).toHaveText("2 / 3");
     await expect(page.locator(".strike-pips .pip.active")).toHaveCount(2);
 
-    // 3rd wrong guess
-    await wrongState.dispatchEvent("click");
+    // 3rd wrong guess, then the leaderboard is opened before the results are due
+    await wrongState.evaluate((state) => {
+      state.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      document.getElementById("leaderboard-btn").click();
+    });
     await expect(page.locator("#strikes-count")).toHaveText("3 / 3");
     await expect(page.locator(".strike-pips .pip.active")).toHaveCount(3);
 
@@ -335,6 +350,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     // Modal opens after strike timeout and displays "Game Over (3 Strikes)"
     const modal = page.locator("#game-over-modal");
     await expect(modal).toBeVisible();
+    await expect(page.locator("#leaderboard-modal")).toBeHidden();
     await expect(page.locator("#game-over-title")).toHaveText(
       "Game Over (3 Strikes)",
     );
