@@ -312,17 +312,20 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
       "That was Rhode Island",
     );
 
-    await page.evaluate(() => {
-      const colorado = document.getElementById("CO");
-      while (colorado.dataset.status !== "correct") {
+    const foundId = await page.evaluate(() => {
+      const isFound = (id) =>
+        document.getElementById(id).dataset.status === "correct";
+      while (!isFound("CO") && !isFound("WY")) {
         const name = document.getElementById("target-state-name").textContent;
         document
           .querySelector(`.state[data-name="${name.trim()}"]`)
           .dispatchEvent(new MouseEvent("click", { bubbles: true }));
       }
+      return isFound("CO") ? "CO" : "WY";
     });
-    await page.locator("#CO").hover();
-    await expect(page.locator("#CO")).toHaveCSS("fill", "rgba(0, 0, 0, 0)");
+    const found = page.locator(`#${foundId}`);
+    await found.hover();
+    await expect(found).toHaveCSS("fill", "rgba(0, 0, 0, 0)");
   });
 
   test("gameplay: 3 wrong guesses triggers 3rd strike, reveals target state, and displays game over modal", async ({
