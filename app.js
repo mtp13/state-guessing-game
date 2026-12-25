@@ -835,6 +835,9 @@ function bindDomElements() {
     finalAccuracy: document.getElementById("final-accuracy"),
     finalStreak: document.getElementById("final-streak"),
     confettiCanvas: document.getElementById("confetti-canvas"),
+    sceneCanvas: document.getElementById("scene"),
+    mapSvg: document.querySelector(".map-container svg"),
+    pads: Array.from(document.querySelectorAll(".pad")),
     statePaths: Array.from(document.querySelectorAll(".state")),
   };
 }
@@ -1097,11 +1100,30 @@ function render(dom, gameState, options = {}) {
       }
     }
   }
+
+  for (const pad of dom.pads || []) {
+    const status = gameState.history[pad.dataset.for]?.status;
+    if (status) pad.dataset.status = status;
+    else delete pad.dataset.status;
+  }
 }
 
 /* ==========================================================================
    Application Initialization
    ========================================================================== */
+
+const HUD_POP = [
+  { transform: "scale(1)" },
+  { transform: "scale(1.7)", offset: 0.35 },
+  { transform: "scale(1)" },
+];
+const HUD_ENTER = [
+  { transform: "translateY(0.6em)", opacity: 0 },
+  { transform: "none", opacity: 1 },
+];
+const HUD_SHAKE = [-9, 8, -6, 4, 0].map((x) => ({
+  transform: `translateX(${x}px)`,
+}));
 
 function initializeApp() {
   if (typeof document === "undefined") return;
@@ -1162,7 +1184,36 @@ function initializeApp() {
   const statesList = typeof STATES !== "undefined" ? STATES : [];
   let gameState = createGameState(statesList, null, { mode: activeMode });
   let strikeTimeoutId = null;
+  let finaleTimeoutId = null;
   let activePendingScore = null;
+  let scene = null;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  import("./scene/scene.js")
+    .then(({ createScene }) => {
+      scene = createScene(dom.sceneCanvas, dom.mapSvg);
+      document.body.dataset.scene = "ready";
+    })
+    .catch((err) => {
+      console.warn("3D map unavailable, using the flat map:", err);
+    });
+
+  function celebrate() {
+    if (scene) scene.celebrate();
+    else startConfetti(dom.confettiCanvas);
+  }
+
+  function endCelebration() {
+    scene?.calm();
+    stopConfetti(dom.confettiCanvas);
+  }
+
+  function animateHud(elements, keyframes, duration) {
+    if (reducedMotion.matches) return;
+    for (const element of elements) {
+      element.animate(keyframes, { duration, easing: "ease-out" });
+    }
+  }
 
   function announceStatus(message) {
     if (dom.statusLive) {
@@ -1175,7 +1226,8 @@ function initializeApp() {
       clearTimeout(strikeTimeoutId);
       strikeTimeoutId = null;
     }
-    stopConfetti(dom.confettiCanvas);
+    clearTimeout(finaleTimeoutId);
+    endCelebration();
 
     if (dom.gameOverModal) {
       if (
@@ -1242,8 +1294,30 @@ function initializeApp() {
     );
   }
 
+  function recordPracticeBest() {
+    if (gameState.isNewPracticeBest !== undefined) return;
+    let prevBest = null;
+    try {
+      prevBest = localStorage.getItem("state_game_practice_best_guesses");
+    } catch {}
+    const currentGuesses = gameState.guesses || gameState.attempts;
+    const bestResult = checkNewPracticeBest(prevBest, currentGuesses);
+    gameState.isNewPracticeBest = bestResult.isNewBest;
+    gameState.practiceBestGuesses = bestResult.bestGuesses;
+    if (bestResult.isNewBest) {
+      try {
+        localStorage.setItem(
+          "state_game_practice_best_guesses",
+          String(currentGuesses),
+        );
+      } catch {}
+    }
+  }
+
   function openGameOverModalUI() {
     if (!dom.gameOverModal) return;
+    clearTimeout(finaleTimeoutId);
+    if (dom.leaderboardModal?.open) dom.leaderboardModal.close();
 
     if (gameState.mode === "practice") {
       if (dom.saveScoreForm) dom.saveScoreForm.setAttribute("hidden", "");
@@ -1251,25 +1325,8 @@ function initializeApp() {
         dom.gameOverLeaderboardSection.setAttribute("hidden", "");
       }
 
-      let prevBest = null;
-      try {
-        prevBest = localStorage.getItem("state_game_practice_best_guesses");
-      } catch {}
       const currentGuesses = gameState.guesses || gameState.attempts;
-
-      if (gameState.isNewPracticeBest === undefined) {
-        const bestResult = checkNewPracticeBest(prevBest, currentGuesses);
-        gameState.isNewPracticeBest = bestResult.isNewBest;
-        gameState.practiceBestGuesses = bestResult.bestGuesses;
-        if (bestResult.isNewBest) {
-          try {
-            localStorage.setItem(
-              "state_game_practice_best_guesses",
-              String(currentGuesses),
-            );
-          } catch {}
-        }
-      }
+      recordPracticeBest();
 
       if (dom.practiceBestBanner) {
         if (gameState.isNewPracticeBest) {
@@ -1346,7 +1403,7 @@ function initializeApp() {
 
   function closeGameOverModal() {
     playSound("click");
-    stopConfetti(dom.confettiCanvas);
+    endCelebration();
     if (dom.gameOverModal) {
       if (
         typeof dom.gameOverModal.close === "function" &&
@@ -1386,12 +1443,22 @@ function initializeApp() {
     const result = evaluateGuess(gameState, stateId);
 
     if (result.isCorrect) {
+      const finaleDelay = scene && !reducedMotion.matches ? 4200 : 0;
       playSound("correct");
-      render(dom, gameState, { bestScore: cachedBestScore });
+      if (gameState.completed && gameState.mode === "practice") {
+        recordPracticeBest();
+      }
+      render(dom, gameState, {
+        deferModal: finaleDelay > 0,
+        bestScore: cachedBestScore,
+      });
+      scene?.correct(stateId);
+      animateHud([dom.scoreCount, dom.streakCount], HUD_POP, 450);
+      animateHud([dom.targetStateName], HUD_ENTER, 420);
 
       if (gameState.completed) {
         playSound("victory");
-        startConfetti(dom.confettiCanvas);
+        celebrate();
         if (gameState.mode === "practice") {
           announceStatus(
             `Correct! That was ${currentTarget.name}. Congratulations, you completed the map in ${gameState.guesses} guesses!`,
@@ -1401,7 +1468,11 @@ function initializeApp() {
             `Correct! That was ${currentTarget.name}. Congratulations, you finished the map!`,
           );
         }
-        openGameOverModalUI();
+        if (finaleDelay > 0) {
+          finaleTimeoutId = setTimeout(openGameOverModalUI, finaleDelay);
+        } else {
+          openGameOverModalUI();
+        }
       } else {
         const nextTarget = gameState.queue[gameState.currentIndex];
         announceStatus(
@@ -1412,8 +1483,16 @@ function initializeApp() {
       const clickedName = result.selectedState
         ? result.selectedState.name
         : stateId;
+      scene?.wrong(stateId);
+      animateHud([dom.promptCard], HUD_SHAKE, 450);
+      animateHud(
+        [dom.strikePips[gameState.strikes - 1]].filter(Boolean),
+        HUD_POP,
+        450,
+      );
 
       if (gameState.gameOverReason === "three_strikes") {
+        scene?.reveal(currentTarget.id);
         playSound("game-over");
         announceStatus(
           `Incorrect. That was ${clickedName}. Three strikes! The correct location of ${currentTarget.name} is highlighted on the map.`,
@@ -1646,7 +1725,7 @@ function initializeApp() {
     dom.viewResultsBtn.addEventListener("click", () => {
       playSound("click");
       if (gameState.completed && gameState.gameOverReason !== "three_strikes") {
-        startConfetti(dom.confettiCanvas);
+        celebrate();
       }
       openGameOverModalUI();
     });
@@ -1745,6 +1824,10 @@ function initializeApp() {
         handleStateSelection(path.id);
       }
     });
+  });
+
+  dom.pads.forEach((pad) => {
+    pad.addEventListener("click", () => handleStateSelection(pad.dataset.for));
   });
 
   // Initial render
