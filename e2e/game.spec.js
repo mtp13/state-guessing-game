@@ -33,9 +33,8 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     await page.route("**/api/scores*", async (route) => {
       if (route.request().method() === "POST") {
         const body = route.request().postDataJSON() || {};
-        const savedId = "test-saved-id-123";
         const serverEntry = {
-          id: savedId,
+          id: body.id,
           name: body.name,
           score: body.score,
           accuracy: body.accuracy,
@@ -47,7 +46,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
           contentType: "application/json",
           body: JSON.stringify({
             success: true,
-            savedId,
+            savedId: body.id,
             topScores: [serverEntry],
             names: [body.name],
           }),
@@ -74,20 +73,30 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     });
   });
 
+  // States overlap or are tiny, so guesses skip the pointer hit test.
+  async function guess(page, kind) {
+    const target = await page.locator("#target-state-name").textContent();
+    const selector =
+      kind === "right"
+        ? `.state[data-name="${target}"]`
+        : `.state:not([data-name="${target}"], [data-status="correct"])`;
+    const id = await page.locator(selector).first().getAttribute("id");
+    await page.locator(`#${id}`).dispatchEvent("click");
+    return page.locator(`#${id}`);
+  }
+
   // A 0-point game can't be saved, so score one point before striking out.
   async function scoreOnePointThenStrikeOut(page) {
-    const first = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    await page.locator(`.state[data-name="${first}"]`).dispatchEvent("click");
-    await expect(page.locator("#score-count")).toHaveText("1");
-    const target = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    const wrong = page.locator(`.state:not([data-name="${target}"])`).first();
-    await wrong.dispatchEvent("click");
-    await wrong.dispatchEvent("click");
-    await wrong.dispatchEvent("click");
+    await guess(page, "right");
+    for (let i = 0; i < 3; i++) await guess(page, "wrong");
+    await expect(page.locator("#game-over-modal")).toBeVisible();
+  }
+
+  async function expectNoAxeViolations(page) {
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa"])
+      .analyze();
+    expect(violations).toEqual([]);
   }
 
   test.afterEach(async ({ page }) => {
@@ -101,287 +110,176 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
     expect(cspViolations, "Expected zero CSP violations").toEqual([]);
   });
 
-  test("initial load & UI elements rendering", async ({ page }) => {
-    await page.goto("./");
-
-    // Title and branding
-    await expect(page).toHaveTitle("US State Guessing Game");
-    await expect(page.locator(".app-title")).toHaveText(
-      "US State Guessing Game",
-    );
-
-    // Header actions
-    const soundToggle = page.locator("#sound-toggle");
-    await expect(soundToggle).toBeVisible();
-    await expect(soundToggle).toHaveAttribute("aria-pressed", "false");
-    await expect(soundToggle).toHaveAttribute("aria-label", "Mute sound");
-
-    const leaderboardBtn = page.locator("#leaderboard-btn");
-    await expect(leaderboardBtn).toBeVisible();
-    await expect(leaderboardBtn).toHaveAttribute(
-      "aria-label",
-      "View top scores",
-    );
-
-    const restartBtn = page.locator("#restart-btn");
-    await expect(restartBtn).toBeVisible();
-    await expect(restartBtn).toHaveAttribute("aria-label", "Restart game");
-
-    // Prompt card section
-    await expect(page.locator("#prompt-card")).toBeVisible();
-    await expect(page.locator(".prompt-label")).toHaveText("Find:");
-    const targetState = page.locator("#target-state-name");
-    await expect(targetState).toBeVisible();
-    const initialTargetName = await targetState.textContent();
-    expect(initialTargetName.trim().length).toBeGreaterThan(0);
-
-    // Strikes counter with 3 pips
-    const strikesCard = page.locator("#strikes-card");
-    await expect(strikesCard).toBeVisible();
-    const strikesCount = page.locator("#strikes-count");
-    await expect(strikesCount).toHaveText("0 / 3");
-    const pips = page.locator(".strike-pips .pip");
-    await expect(pips).toHaveCount(3);
-    await expect(page.locator(".strike-pips .pip.active")).toHaveCount(0);
-
-    // Stats bar: progress, score, streak, accuracy
-    await expect(page.locator("#current-round")).toHaveText("1");
-    await expect(page.locator("#total-rounds")).toHaveText("50");
-    await expect(page.locator("#score-count")).toHaveText("0");
-    await expect(page.locator("#streak-count")).toHaveText("0");
-    await expect(page.locator("#accuracy-rate")).toHaveText("100%");
-
-    // Progress bar
-    const progressBar = page.locator("#progress-bar");
-    await expect(progressBar).toHaveAttribute("max", "50");
-    await expect(progressBar).toHaveAttribute("value", "0");
-
-    // SVG Map
-    const states = page.locator(".state");
-    await expect(states).toHaveCount(50);
-    const firstState = states.first();
-    await expect(firstState).toHaveAttribute("role", "button");
-    await expect(firstState).toHaveAttribute("tabindex", "0");
-
-    // Live status announcement
-    const liveStatus = page.locator("#status-live");
-    await expect(liveStatus).toContainText("Game started. Find");
-
-    // Modals closed initially
-    await expect(page.locator("#game-over-modal")).not.toHaveAttribute(
-      "open",
-      "",
-    );
-    await expect(page.locator("#leaderboard-modal")).not.toHaveAttribute(
-      "open",
-      "",
-    );
-  });
-
-  test("accessibility: zero axe violations across initial, mid-game (1 strike), game-over (3 strikes), and leaderboard modal", async ({
+  test("accessibility: zero axe violations in light, dark, mid-game, game over and leaderboard", async ({
     page,
   }) => {
     await page.goto("./");
-
-    // 1. Initial State audit (Light)
-    const initialScan = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa"])
-      .analyze();
-    expect(initialScan.violations).toEqual([]);
-
-    // 2. Initial State audit (Dark)
+    await expectNoAxeViolations(page);
     await page.emulateMedia({ colorScheme: "dark" });
-    await page.goto("./");
-    const darkScan = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa"])
-      .analyze();
-    expect(darkScan.violations).toEqual([]);
+    await expectNoAxeViolations(page);
     await page.emulateMedia({ colorScheme: "light" });
-    await page.goto("./");
 
-    // 3. Mid-game audit with 1 strike (after 1 point, so the score is saveable)
-    const firstName = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    await page
-      .locator(`.state[data-name="${firstName}"]`)
-      .dispatchEvent("click");
-    await expect(page.locator("#score-count")).toHaveText("1");
-    const targetName = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    const wrongState = page
-      .locator(`.state:not([data-name="${targetName}"])`)
-      .first();
-    await wrongState.dispatchEvent("click");
+    await guess(page, "right");
+    await guess(page, "wrong");
     await expect(page.locator("#strikes-count")).toHaveText("1 / 3");
+    await expectNoAxeViolations(page);
 
-    const midGameScan = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa"])
-      .analyze();
-    expect(midGameScan.violations).toEqual([]);
-
-    // 4. 3 strikes game-over audit (target revealed and save-score form visible)
-    await wrongState.dispatchEvent("click");
-    await wrongState.dispatchEvent("click");
-
-    const modal = page.locator("#game-over-modal");
-    await expect(modal).toBeVisible();
+    await guess(page, "wrong");
+    await guess(page, "wrong");
     await expect(page.locator("#save-score-form")).toBeVisible();
+    await expectNoAxeViolations(page);
 
-    const gameOverScan = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa"])
-      .analyze();
-    expect(gameOverScan.violations).toEqual([]);
-
-    // 5. Leaderboard modal open audit
     await page.locator("#play-again-btn").click();
-    await expect(modal).not.toHaveAttribute("open", "");
-
     await page.locator("#leaderboard-btn").click();
-    const leaderboardModal = page.locator("#leaderboard-modal");
-    await expect(leaderboardModal).toBeVisible();
-
-    const leaderboardScan = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa"])
-      .analyze();
-    expect(leaderboardScan.violations).toEqual([]);
+    await expect(page.locator("#close-leaderboard-top-btn")).toBeFocused();
+    await expectNoAxeViolations(page);
   });
 
-  test("gameplay: clicking correct target state increments score & streak and marks state correct", async ({
+  test("gameplay: a right guess scores and moves on, and mute is remembered", async ({
     page,
   }) => {
     await page.goto("./");
+    const live = page.locator("#status-live");
+    await expect(live).toContainText("Game started. Find");
+    await expect(page.locator("#total-rounds")).toHaveText("50");
 
-    const targetName = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    const statePath = page.locator(`.state[data-name="${targetName}"]`);
-
-    await statePath.dispatchEvent("click");
-
+    const state = await guess(page, "right");
+    const name = await state.getAttribute("data-name");
     await expect(page.locator("#score-count")).toHaveText("1");
     await expect(page.locator("#streak-count")).toHaveText("1");
     await expect(page.locator("#current-round")).toHaveText("2");
-    await expect(statePath).toHaveAttribute("data-status", "correct");
-    await expect(statePath).toHaveAttribute("aria-disabled", "true");
+    await expect(page.locator("#progress-bar")).toHaveAttribute("value", "1");
+    await expect(state).toHaveAttribute("data-status", "correct");
+    await expect(state).toHaveAttribute("aria-disabled", "true");
+    await expect(state).toHaveAttribute("aria-label", `${name}, already found`);
+    await expect(live).toContainText(`Correct! That was ${name}`);
+    await expect(page.locator("#target-state-name")).not.toHaveText(name);
 
-    await expect(page.locator("#status-live")).toContainText(
-      `Correct! That was ${targetName}`,
-    );
-
-    const nextTargetName = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    expect(nextTargetName).not.toBe(targetName);
+    const mute = page.getByRole("button", { name: "Mute sound" });
+    await expect(mute).toHaveAttribute("aria-pressed", "false");
+    await mute.click();
+    await page.reload();
+    await expect(mute).toHaveAttribute("aria-pressed", "true");
   });
 
-  test("gameplay: clicking wrong state increments strikes and activates pip", async ({
+  test("3D map: starts under the CSP, and a tap pad guesses its small state", async ({
     page,
   }) => {
     await page.goto("./");
+    await expect(page.locator("body")).toHaveAttribute("data-scene", "ready");
 
-    const targetName = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    const wrongState = page
-      .locator(`.state:not([data-name="${targetName}"])`)
-      .first();
-    const wrongStateName = await wrongState.getAttribute("data-name");
-
-    await wrongState.dispatchEvent("click");
-
-    await expect(page.locator("#strikes-count")).toHaveText("1 / 3");
-    await expect(page.locator(".strike-pips .pip.active")).toHaveCount(1);
-    await expect(page.locator("#streak-count")).toHaveText("0");
+    await page.locator('.pad[data-for="RI"]').click();
     await expect(page.locator("#status-live")).toContainText(
-      `Incorrect. That was ${wrongStateName}`,
+      "That was Rhode Island",
     );
-    // Target state remains unchanged
-    await expect(page.locator("#target-state-name")).toHaveText(targetName);
+
+    const foundId = await page.evaluate(() => {
+      const isFound = (id) =>
+        document.getElementById(id).dataset.status === "correct";
+      while (!isFound("CO") && !isFound("WY")) {
+        const name = document.getElementById("target-state-name").textContent;
+        document
+          .querySelector(`.state[data-name="${name.trim()}"]`)
+          .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      }
+      return isFound("CO") ? "CO" : "WY";
+    });
+    const found = page.locator(`#${foundId}`);
+    await found.hover();
+    await expect(found).toHaveCSS("fill", "rgba(0, 0, 0, 0)");
   });
 
-  test("gameplay: 3 wrong guesses triggers 3rd strike, reveals target state, and displays game over modal", async ({
+  test("gameplay: the third wrong guess reveals the target and ends the game", async ({
     page,
   }) => {
     await page.goto("./");
+    const target = await page.locator("#target-state-name").textContent();
+    const targetState = page.locator(`.state[data-name="${target}"]`);
+    const activePips = page.locator(".strike-pips .pip[data-active]");
 
-    const targetName = (
-      await page.locator("#target-state-name").textContent()
-    ).trim();
-    const targetState = page.locator(`.state[data-name="${targetName}"]`);
-    const wrongState = page
-      .locator(`.state:not([data-name="${targetName}"])`)
-      .first();
-
-    // 1st wrong guess
-    await wrongState.dispatchEvent("click");
+    const wrong = await guess(page, "wrong");
     await expect(page.locator("#strikes-count")).toHaveText("1 / 3");
-    await expect(page.locator(".strike-pips .pip.active")).toHaveCount(1);
+    await expect(activePips).toHaveCount(1);
+    await expect(page.locator("#target-state-name")).toHaveText(target);
+    await expect(page.locator("#status-live")).toContainText(
+      `Incorrect. That was ${await wrong.getAttribute("data-name")}`,
+    );
+    await guess(page, "wrong");
 
-    // 2nd wrong guess
-    await wrongState.dispatchEvent("click");
-    await expect(page.locator("#strikes-count")).toHaveText("2 / 3");
-    await expect(page.locator(".strike-pips .pip.active")).toHaveCount(2);
-
-    // 3rd wrong guess
-    await wrongState.dispatchEvent("click");
-    await expect(page.locator("#strikes-count")).toHaveText("3 / 3");
-    await expect(page.locator(".strike-pips .pip.active")).toHaveCount(3);
-
-    // Target state gets data-status="revealed"
+    // The leaderboard is opened before the results are due.
+    await wrong.evaluate((state) => {
+      state.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      document.getElementById("leaderboard-btn").click();
+    });
+    await expect(activePips).toHaveCount(3);
     await expect(targetState).toHaveAttribute("data-status", "revealed");
 
-    // Modal opens after strike timeout and displays "Game Over (3 Strikes)"
     const modal = page.locator("#game-over-modal");
     await expect(modal).toBeVisible();
+    await expect(page.locator("#leaderboard-modal")).toBeHidden();
+    await expect(wrong).not.toHaveAttribute("data-status");
     await expect(page.locator("#game-over-title")).toHaveText(
       "Game Over (3 Strikes)",
     );
-    await expect(page.locator("#game-over-summary")).toContainText("3 strikes");
 
-    // Play again restarts the game
-    const playAgainBtn = page.locator("#play-again-btn");
-    await playAgainBtn.click();
-    await expect(modal).not.toHaveAttribute("open", "");
+    await page.locator("#play-again-btn").click();
+    await expect(modal).toBeHidden();
     await expect(page.locator("#strikes-count")).toHaveText("0 / 3");
-    await expect(page.locator("#score-count")).toHaveText("0");
-    await expect(page.locator(".strike-pips .pip.active")).toHaveCount(0);
-    await expect(targetState).not.toHaveAttribute("data-status", /.*/);
+    await expect(activePips).toHaveCount(0);
+    await expect(targetState).not.toHaveAttribute("data-status");
   });
 
-  test("leaderboard: name input autocomplete has datalist and saves score", async ({
+  test("practice: wrong guesses never end the game, and the best run is remembered", async ({
     page,
   }) => {
     await page.goto("./");
+    await guess(page, "right");
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.locator("#mode-practice-btn").click();
+    await expect(page.locator("#score-count")).toHaveText("1");
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator("#mode-challenge-btn").press("ArrowRight");
+    await expect(page.locator("#mode-practice-btn")).toBeFocused();
+    await expect(page.locator("#score-count")).toHaveText("0");
 
-    // Datalist is populated from existing scores
-    const datalist = page.locator("#player-names-list");
-    await expect(datalist).toBeAttached();
-    await expect(datalist.locator("option")).toHaveCount(1);
-    await expect(datalist.locator("option").first()).toHaveAttribute(
+    for (let i = 0; i < 4; i++) await guess(page, "wrong");
+    await expect(page.locator("#guesses-count")).toHaveText("4");
+    await page.evaluate(() => {
+      const target = document.getElementById("target-state-name");
+      for (let i = 0; i < 50; i++) {
+        document
+          .querySelector(`.state[data-name="${target.textContent}"]`)
+          .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      }
+    });
+
+    await expect(page.locator("#practice-best-banner")).toContainText(
+      "New Personal Best: 54 guesses",
+    );
+    await expect(page.locator("#final-streak")).toHaveText("50 / 50");
+    await expect(page.locator("#save-score-form")).toBeHidden();
+    await expect(page.locator("#game-over-leaderboard-section")).toBeHidden();
+    await expectNoAxeViolations(page);
+
+    await page.reload();
+    await expect(page.locator("#guesses-card")).toBeVisible();
+    await expect(page.locator("#best-score")).toHaveText("54");
+  });
+
+  test("leaderboard: suggests names, saves a score once and highlights it", async ({
+    page,
+  }) => {
+    await page.goto("./");
+    await expect(page.locator("#player-names-list option")).toHaveAttribute(
       "value",
       "Alex",
     );
-
-    // Score a point, then strike out to open the game over modal
     await scoreOnePointThenStrikeOut(page);
+    await expect(page.locator("#player-name")).toBeFocused();
 
-    const modal = page.locator("#game-over-modal");
-    await expect(modal).toBeVisible();
-
-    const nameInput = page.locator("#player-name");
-    await expect(nameInput).toBeVisible();
-    await expect(nameInput).toHaveAttribute("list", "player-names-list");
-
-    // Enter player name and submit
-    await nameInput.fill("Taylor");
+    await page.locator("#player-name").fill("Taylor");
     await page.locator("#submit-score-btn").click();
-
     await expect(page.locator("#submit-score-btn")).toHaveText("Saved!");
-    await expect(page.locator("#game-over-leaderboard")).toContainText(
-      "Taylor",
-    );
     await expect(
       page.locator("#game-over-leaderboard tr.highlight-row"),
     ).toContainText("Taylor");
@@ -391,17 +289,48 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
 
     // Issue #6: after saving, reviewing results must not allow saving again
     await page.locator("#review-map-btn").click();
-    await expect(modal).not.toBeVisible();
+    await expect(page.locator("#game-over-modal")).toBeHidden();
     await page.locator("#view-results-btn").click();
-    await expect(modal).toBeVisible();
+    await expect(page.locator("#game-over-modal")).toBeVisible();
     await expect(page.locator("#save-score-form")).toBeHidden();
   });
 
-  test("leaderboard: server failure enables Retry and does not claim Saved", async ({
+  test("leaderboard: a save that ends after a new game started leaves that game saveable", async ({
     page,
   }) => {
+    let finishSave;
+    const held = new Promise((resolve) => (finishSave = resolve));
     await page.route("**/api/scores*", async (route) => {
-      if (route.request().method() === "POST") {
+      if (route.request().method() === "POST") await held;
+      await route.fallback();
+    });
+    await page.goto("./");
+    await scoreOnePointThenStrikeOut(page);
+    await page.locator("#player-name").fill("Taylor");
+    await page.locator("#submit-score-btn").click();
+    await page.locator("#play-again-btn").click();
+
+    const saved = page.waitForResponse(
+      (response) => response.request().method() === "POST",
+    );
+    finishSave();
+    await (await saved).finished();
+    await expect(
+      page.locator('#player-names-list option[value="Taylor"]'),
+    ).toBeAttached();
+
+    await scoreOnePointThenStrikeOut(page);
+    await expect(page.locator("#save-score-form")).toBeVisible();
+  });
+
+  test("leaderboard: a failed save can be retried, and is listed once", async ({
+    page,
+  }) => {
+    let isDown = true;
+    await page.route("**/api/scores*", async (route) => {
+      if (route.request().method() === "POST" && !isDown) {
+        await route.fallback();
+      } else if (route.request().method() === "POST") {
         await route.fulfill({
           status: 502,
           contentType: "application/json",
@@ -422,12 +351,7 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
 
     await scoreOnePointThenStrikeOut(page);
 
-    const modal = page.locator("#game-over-modal");
-    await expect(modal).toBeVisible();
-
-    const nameInput = page.locator("#player-name");
-    await expect(nameInput).toBeVisible();
-    await nameInput.fill("Taylor");
+    await page.locator("#player-name").fill("Taylor");
     await page.locator("#submit-score-btn").click();
 
     const submitBtn = page.locator("#submit-score-btn");
@@ -437,7 +361,68 @@ test.describe("US State Guessing Game E2E & Accessibility", () => {
       "Could not save score",
     );
 
+    isDown = false;
+    await submitBtn.click();
+    await expect(submitBtn).toHaveText("Saved!");
+    await expect(page.locator("#game-over-leaderboard-body tr")).toHaveCount(1);
+
     // Browser logs "Failed to load resource: the server responded with a status of 502" to console on 502
     consoleErrors = consoleErrors.filter((msg) => !msg.includes("502"));
   });
+  test("fallback: the game plays without WebGL or Web Audio", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      delete window.AudioContext;
+      const { getContext } = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+        return type === "2d" ? getContext.call(this, type, ...rest) : null;
+      };
+    });
+    await page.goto("./");
+    await scoreOnePointThenStrikeOut(page);
+    await expect(page.locator("#score-count")).toHaveText("1");
+    await expect(page.locator("body")).not.toHaveAttribute("data-scene");
+    // three.js logs an error when it cannot create a WebGL context.
+    consoleErrors = consoleErrors.filter((msg) => !msg.includes("WebGL"));
+  });
+
+  // Touch screens held sideways: an opened folding phone (near-square) gets a
+  // compact stack, a phone (long and short) gets a side column. Either way the
+  // page fits the screen with no scrolling and the map gets the spare height.
+  for (const [label, width, height, minMapShare] of [
+    ["folding phone opened, landscape", 1000, 760, 0.6],
+    ["phone, landscape", 844, 390, 0.85],
+  ]) {
+    test.describe(`layout: ${label}`, () => {
+      test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+
+      test("fits the screen and the map fills the spare height", async ({
+        page,
+      }) => {
+        await page.goto("./");
+        await expect(page.locator(".state").first()).toBeVisible();
+
+        const fit = await page.evaluate(() => ({
+          scrollHeight: document.documentElement.scrollHeight,
+          scrollWidth: document.documentElement.scrollWidth,
+          innerHeight: window.innerHeight,
+          innerWidth: window.innerWidth,
+        }));
+        expect(fit.scrollHeight).toBeLessThanOrEqual(fit.innerHeight + 1);
+        expect(fit.scrollWidth).toBeLessThanOrEqual(fit.innerWidth + 1);
+
+        const map = await page.locator(".map-container").boundingBox();
+        expect(map.y + map.height).toBeLessThanOrEqual(height + 1);
+        expect(map.height).toBeGreaterThanOrEqual(height * minMapShare);
+        await expect(page.locator("#target-state-name")).toBeInViewport();
+
+        await guess(page, "right");
+        await expect(page.locator(".map-container svg")).toBeInViewport({
+          ratio: 1,
+        });
+        await expect(page.locator("#score-count")).toHaveText("1");
+      });
+    });
+  }
 });
