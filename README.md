@@ -1,6 +1,6 @@
 # US State Guessing Game
 
-A fast, modern, and accessible US State Guessing Game for mobile and desktop, written in plain HTML, CSS, and JavaScript. Players locate states on an interactive raised-relief map with instant audio feedback, streak tracking, a three-strikes Challenge mode with target state reveal, a self-paced Practice mode with guess tracking, all-time top 10 leaderboard with name autocomplete, and a fireworks finale on completion. The graphics are real-time 3D, drawn with a self-hosted copy of [three.js](https://threejs.org/).
+A fast, modern, and accessible US State Guessing Game for mobile and desktop, written in plain HTML, CSS, and JavaScript. Players locate states on an interactive raised-relief map with instant audio feedback, streak tracking, a three-strikes Challenge mode with target state reveal, a self-paced Practice mode with guess tracking, daily top 10 leaderboard with name autocomplete, and a fireworks finale on completion. The graphics are real-time 3D, drawn with a self-hosted copy of [three.js](https://threejs.org/).
 
 **[Play it live → mike.pullen.dev/state-guessing-game](https://mike.pullen.dev/state-guessing-game/)**
 
@@ -8,7 +8,7 @@ A fast, modern, and accessible US State Guessing Game for mobile and desktop, wr
 
 - **Interactive Relief Map:** Clickable and keyboard-navigable map of all 50 states, with shaded mountains, a moving ocean, and offshore tap pads for the smallest states.
 - **Two Game Modes:**
-  - **Challenge Mode:** Players have up to 3 wrong guesses; on the 3rd strike the quiz ends immediately and the correct target state is highlighted on the map. Qualified scores can be submitted to the all-time Top 10 leaderboard.
+  - **Challenge Mode:** Players have up to 3 wrong guesses; on the 3rd strike the quiz ends immediately and the correct target state is highlighted on the map. Qualified scores can be submitted to the daily Top 10 leaderboard.
   - **Practice Mode:** Low-pressure, self-paced exploration to find all 50 states with zero strikes, zero elimination, and continuous retries on the active target state. Tracks total guesses and records personal best fewest guesses locally (`state_game_practice_best_guesses`).
 - **Mode Selector & Persistence:** Accessible segmented control (`role="radiogroup"`) persisting preference in `localStorage` (`state_game_mode`), protected by a confirmation dialog guard if switching mid-game.
 - **Dynamic HUD:** Adapts stat cards seamlessly between modes—showing Strikes and Pips in Challenge mode, and Guesses counter in Practice mode. The Best card displays the Challenge high score or Practice fewest guesses personal best.
@@ -37,10 +37,10 @@ Then open <http://localhost:4381/>. (Note: `/api/scores` requires `vercel dev` o
 | `npm run lint`     | Check formatting (Prettier) and HTML validity (`html-validate`)             |
 | `npm run format`   | Format all code with Prettier                                               |
 
-To run the Playwright tests for the first time, install the required browsers:
+To run the Playwright tests for the first time, install the browser:
 
 ```sh
-npx playwright install chromium webkit
+npx playwright install chromium
 ```
 
 ## Tech
