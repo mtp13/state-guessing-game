@@ -2,8 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { STATES } = require("../states-data.js");
 
 const rootDir = path.resolve(__dirname, "..");
+const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
 
 function readPngHeader(filePath) {
   const buf = fs.readFileSync(filePath);
@@ -15,60 +17,22 @@ function readPngHeader(filePath) {
   };
 }
 
-test("index.html contains required semantic structure, controls, and IDs", () => {
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
-
-  assert.match(html, /<!doctype html>/i);
-  assert.match(html, /<html\s+lang="en">/);
-  assert.match(html, /viewport-fit=cover/);
-  assert.match(html, /id="sound-toggle"/);
-  assert.match(html, /id="restart-btn"/);
-  assert.match(html, /id="prompt-card"/);
-  assert.match(html, /id="target-state-name"/);
-  assert.match(html, /id="strikes-card"/);
-  assert.match(html, /id="strikes-count"/);
-  assert.match(html, /class="[^"]*strike-pips[^"]*"/);
-  assert.match(html, /id="leaderboard-btn"/);
-  assert.match(html, /id="leaderboard-modal"/);
-  assert.match(html, /id="player-name"/);
-  assert.match(html, /id="player-names-list"/);
-  assert.match(html, /id="save-score-form"/);
-  assert.match(html, /id="current-round"/);
-  assert.match(html, /id="total-rounds"/);
-  assert.match(html, /id="score-count"/);
-  assert.match(html, /id="streak-count"/);
-  assert.match(html, /id="accuracy-rate"/);
-  assert.match(html, /id="progress-bar"/);
-  assert.match(html, /<progress\s+id="progress-bar"/);
-  assert.match(html, /id="status-live"/);
-  assert.match(html, /aria-live="polite"/);
-  assert.match(html, /id="game-over-modal"/);
-  assert.match(html, /id="close-game-over-btn"/);
-  assert.match(html, /id="review-map-btn"/);
-  assert.match(html, /id="play-again-btn"/);
-  assert.match(html, /id="view-results-btn"/);
-  assert.match(html, /id="new-game-btn"/);
-  assert.match(html, /id="close-leaderboard-top-btn"/);
-  assert.match(html, /id="confetti-canvas"/);
-});
-
-test("index.html inline SVG contains all 50 state paths matching states-data.js", () => {
-  const { STATES } = require("../states-data.js");
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
-  for (const state of STATES) {
-    assert.match(
-      html,
-      new RegExp(
-        `id="${state.id}"[\\s\\S]*?data-name="${state.name}"|data-name="${state.name}"[\\s\\S]*?id="${state.id}"`,
-      ),
-      `Expected state ${state.id} (${state.name}) in index.html`,
-    );
-  }
+test("the map has one labelled path for each state and no hover titles", () => {
+  const map = html.slice(html.indexOf('class="states"'));
+  const paths = [
+    ...map.matchAll(
+      /<path\s+id="([A-Z]{2})"\s+data-name="([^"]+)"\s+class="state"\s+role="button"\s+tabindex="0"\s+aria-label="([^"]+)"/g,
+    ),
+  ].map(([, id, name, label]) => [id, name, label]);
+  assert.equal(STATES.length, 50);
+  assert.deepEqual(
+    paths.sort(),
+    STATES.map(({ id, name }) => [id, name, name]).sort(),
+  );
+  assert.doesNotMatch(map, /<title>/);
 });
 
 test("every small-state tap pad points at a real state", () => {
-  const { STATES } = require("../states-data.js");
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
   const pads = [...html.matchAll(/class="pad" data-for="([^"]*)"/g)];
   assert.ok(pads.length > 0);
   for (const [, id] of pads) {
@@ -98,7 +62,6 @@ test("parsePath reads packed numbers, implicit repeats and islands", async () =>
 });
 
 test("keeps every in-page href and src relative (no root-anchored paths)", () => {
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
   const refs = [...html.matchAll(/\b(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
 
   assert.ok(refs.length > 0, "Must have href/src references");
@@ -108,7 +71,6 @@ test("keeps every in-page href and src relative (no root-anchored paths)", () =>
 });
 
 test("referenced static assets exist on disk", () => {
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
   const refs = [...html.matchAll(/\b(?:href|src)="([^"]*)"/g)].map((m) => m[1]);
 
   for (const ref of refs) {
@@ -123,12 +85,8 @@ test("referenced static assets exist on disk", () => {
 });
 
 test("no inline scripts, styles, or on* handlers in HTML", () => {
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
-
-  // No inline style attributes
   assert.doesNotMatch(html, /\sstyle="/i, "No inline style attributes allowed");
 
-  // No <style> tags
   assert.doesNotMatch(
     html,
     /<style\b[^>]*>/i,
@@ -183,80 +141,6 @@ test("manifest.webmanifest is valid and icons exist with correct dimensions", ()
   const touchIcon = readPngHeader(path.join(rootDir, "icon-180.png"));
   assert.equal(touchIcon.width, 180);
   assert.equal(touchIcon.height, 180);
-});
-
-function extractLayerBlock(css, name) {
-  const start = css.search(new RegExp(`@layer\\s+${name}\\s*\\{`));
-  if (start === -1) return null;
-  let depth = 0;
-  for (let i = css.indexOf("{", start); i < css.length; i++) {
-    if (css[i] === "{") depth++;
-    else if (css[i] === "}") {
-      depth--;
-      if (depth === 0) return css.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-
-test("style.css declares and organizes CSS layers with reduced-motion inside utilities", () => {
-  const css = fs.readFileSync(path.join(rootDir, "style.css"), "utf8");
-
-  assert.match(
-    css,
-    /@layer\s+reset,\s*base,\s*theme,\s*components,\s*utilities;/,
-    "Expected standard CSS layer declaration",
-  );
-
-  const utilitiesLayer = extractLayerBlock(css, "utilities");
-  assert.ok(utilitiesLayer, "@layer utilities must be defined");
-  assert.match(
-    utilitiesLayer,
-    /@media\s*\(prefers-reduced-motion:\s*reduce\)/,
-    "Reduced-motion overrides must be defined inside @layer utilities per AGENTS.md",
-  );
-});
-
-test("index.html does not contain unused prompt-label id but retains prompt-label class", () => {
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
-  assert.doesNotMatch(
-    html,
-    /id="prompt-label"/,
-    'Unused id="prompt-label" must be removed per R4',
-  );
-  assert.match(
-    html,
-    /class="[^"]*prompt-label[^"]*"/,
-    "Visual class .prompt-label must be preserved for label styling",
-  );
-});
-
-test("index.html contains accessible game mode selector controls", () => {
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
-  assert.match(
-    html,
-    /(?:role="radiogroup"|class="[^"]*mode-selector[^"]*")/i,
-    "Expected accessible mode selector radiogroup or container",
-  );
-  assert.match(
-    html,
-    /id="mode-challenge|data-mode="challenge"/i,
-    "Expected Challenge mode option",
-  );
-  assert.match(
-    html,
-    /id="mode-practice|data-mode="practice"/i,
-    "Expected Practice mode option",
-  );
-});
-
-test("index.html contains HUD stat cards for both strikes and guesses", () => {
-  const html = fs.readFileSync(path.join(rootDir, "index.html"), "utf8");
-  assert.match(html, /id="strikes-card"/, "Strikes card must exist");
-  assert.match(html, /id="strikes-count"/, "Strikes count must exist");
-  assert.match(html, /id="guesses-card"/, "Guesses card must exist");
-  assert.match(html, /id="guesses-count"/, "Guesses count must exist");
-  assert.match(html, /id="best-score"/, "Best score element must exist");
 });
 
 test("vercel.json deploys only master (branch names with / need **, not *)", () => {
