@@ -40,8 +40,39 @@ jobs:
       - name: Run unit & integration test suite
         run: npm test
 
+  tested:
+    name: Look for a passed pull request run
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.lookup.outputs.skip }}
+
+    steps:
+      - name: Look for the pushed tree in passed pull request runs
+        id: lookup
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          tree=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          match=$(gh api "$api/actions/workflows/ci.yml/runs?event=pull_request&status=success&per_page=100" --jq ".workflow_runs[] | select(.head_commit.tree_id == \"$tree\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | \"\(.id) \(.head_sha)\"")
+          read -r run head <<< "$match"
+          if [ -z "$run" ]; then echo "No passed run for tree $tree"; exit 0; fi
+          behind=$(gh api "$api/compare/$BEFORE...$head" --jq .behind_by)
+          e2e=$(gh api "$api/actions/runs/$run/jobs" --jq '.jobs[] | select(.name == "E2E & Accessibility Tests") | .conclusion')
+          echo "Run $run tested tree $tree: E2E $e2e, $behind commits behind"
+          if [ "$behind" = 0 ] && [ "$e2e" = success ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+
   e2e:
     name: E2E & Accessibility Tests
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
 
     steps:
