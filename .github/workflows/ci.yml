@@ -58,7 +58,11 @@ jobs:
         run: npm ci
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 8
+        run: |
+          deps="sudo env PATH=$PATH timeout -k 10 180 npx playwright install-deps chromium"
+          $deps || { sleep 5; sudo dpkg --configure -a || true; $deps; }
+          npx playwright install chromium
 
       - name: Run Playwright E2E and accessibility tests
         run: npm run test:e2e
