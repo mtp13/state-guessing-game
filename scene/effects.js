@@ -414,8 +414,10 @@ export function createEffects(scene, noise, tilt) {
       }
       particles = next;
       geometry.instanceCount = count;
-      for (const buffer of [iPosition, iShape, iColor, iInfo]) {
-        buffer.needsUpdate = true;
+      if (count > 0) {
+        for (const buffer of [iPosition, iShape, iColor, iInfo]) {
+          buffer.needsUpdate = true;
+        }
       }
 
       papers = papers.filter((p) => (p.age += dt / p.life) < 1);
@@ -435,8 +437,10 @@ export function createEffects(scene, noise, tilt) {
         paperMesh.setColorAt(i, tint.setRGB(...p.color));
       });
       paperMesh.count = papers.length;
-      paperMesh.instanceMatrix.needsUpdate = true;
-      paperMesh.instanceColor.needsUpdate = true;
+      if (papers.length > 0) {
+        paperMesh.instanceMatrix.needsUpdate = true;
+        paperMesh.instanceColor.needsUpdate = true;
+      }
 
       for (const slot of lights) {
         slot.age = Math.min(1, slot.age + dt / slot.duration);

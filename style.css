@@ -592,6 +592,15 @@
     cursor: pointer;
   }
 
+  .pad[data-status] {
+    fill: var(--status-skipped);
+    cursor: default;
+  }
+
+  .pad[data-status="correct"] {
+    fill: var(--status-correct);
+  }
+
   [data-scene="ready"] :is(.state, .pad) {
     fill: transparent;
     animation: none;
@@ -1079,10 +1088,6 @@
 
     .stats-bar {
       grid-template-columns: repeat(3, 1fr);
-    }
-
-    .map-container {
-      margin: 0 -0.5rem;
     }
 
     .form-group {

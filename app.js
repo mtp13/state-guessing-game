@@ -1100,6 +1100,12 @@ function render(dom, gameState, options = {}) {
       }
     }
   }
+
+  for (const pad of dom.pads || []) {
+    const status = gameState.history[pad.dataset.for]?.status;
+    if (status) pad.dataset.status = status;
+    else delete pad.dataset.status;
+  }
 }
 
 /* ==========================================================================
