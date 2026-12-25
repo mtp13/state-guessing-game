@@ -247,7 +247,7 @@ npx esbuild package/build/three.module.js --bundle --minify --format=esm \
   `node:assert/strict`. Playwright (`npm run test:e2e`) covers a slim set of
   real-browser smoke tests (CSP, both game modes, leaderboard save/retry) and
   accessibility (`@axe-core/playwright`) in Desktop Chromium. The 3D map is
-  drawn in software there, so Playwright runs two workers with long timeouts.
+  drawn in software there, so Playwright runs four workers with long timeouts.
   Run both before committing.
 - **E2E specs must import `test` and `expect` from `./csp-fixture`, not from
   `@playwright/test`.** The local `python3 -m http.server` sends no headers, so
